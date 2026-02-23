@@ -336,6 +336,14 @@ void AGOSEngine::o_random() {
 	// 53: random
 	uint var = getVarWrapper();
 	uint value = (uint16)getVarOrWord();
+
+	// PATCH duel sorcière : force toujours Chat (1)
+	// Simon doit jouer ALAKAZAM (Serpent) à chaque round
+	if (var == 50 && value == 3) {
+		writeVariable(var, 1);
+		return;
+	}
+
 	writeVariable(var, _rnd.getRandomNumber(value - 1));
 }
 
