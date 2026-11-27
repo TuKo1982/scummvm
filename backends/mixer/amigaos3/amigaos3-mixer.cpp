@@ -435,6 +435,8 @@ private:
 static AmigaOS3MixerManager *s_audioMixer = nullptr;
 static struct Task *s_audioMain = nullptr;
 static uint32 s_audioHandshake = 0;
+// set by the audio process (under Forbid) just before its last Signal()
+static volatile bool s_audioGone = false;
 
 void AmigaOS3MixerManager::audioProcEntry() {
 	AmigaOS3MixerManager *m = s_audioMixer;
@@ -464,6 +466,7 @@ void AmigaOS3MixerManager::audioProcEntry() {
 
 	// the main task frees our code only once we are gone
 	Forbid();
+	s_audioGone = true;
 	Signal(s_audioMain, s_audioHandshake);
 }
 
@@ -476,6 +479,7 @@ bool AmigaOS3MixerManager::startAudioProcess() {
 	s_audioMixer = this;
 	s_audioMain = FindTask(nullptr);
 	s_audioHandshake = 1UL << sig;
+	s_audioGone = false;
 	SetSignal(0, s_audioHandshake);
 
 	_audioProc = CreateNewProcTags(
@@ -493,9 +497,13 @@ bool AmigaOS3MixerManager::startAudioProcess() {
 
 void AmigaOS3MixerManager::stopAudioProcess() {
 	if (_audioProc) {
-		SetSignal(0, s_audioHandshake);
-		Signal((struct Task *)_audioProc, SIGBREAKF_CTRL_C);
-		Wait(s_audioHandshake);
+		// no SetSignal(0, ...) here: a process that already ended has signalled
+		Forbid();
+		if (!s_audioGone)
+			Signal((struct Task *)_audioProc, SIGBREAKF_CTRL_C);
+		Permit();
+		while (!s_audioGone)
+			Wait(s_audioHandshake);
 		_audioProc = nullptr;
 	}
 	if (_handshakeSig >= 0) {

@@ -57,7 +57,7 @@
 const char gScummVMVersion[] = SCUMMVM_VERSION SCUMMVM_REVISION;
 #if defined(AMIGAOS3)
 // package name and version of the AmigaOS 3 / Vampire V4 release (ScummVM SCUMMVM_VERSION inside)
-static const char *version_cookie __attribute__((used)) = "$VER: ScummVM_SAGA_080 2026.4.0.1 (" AMIGA_DATE ")";
+static const char *version_cookie __attribute__((used)) = "$VER: ScummVM_SAGA_080 2026.4.0.2 (" AMIGA_DATE ")";
 #elif defined(__amigaos4__) || defined(__MORPHOS__)
 static const char *version_cookie __attribute__((used)) = "$VER: ScummVM " SCUMMVM_VERSION SCUMMVM_REVISION " (" AMIGA_DATE ")";
 #endif

@@ -34,6 +34,18 @@
  * plus a 64 KB Read(). Here a seek that lands inside the buffer is free, and
  * the file is only repositioned at the next read that needs new data.
  */
+// AmigaOS does not free a program's DOS locks and file handles when it exits,
+// and ScummVM engines do not always destroy their file nodes and streams. The
+// locks and handles the filesystem backend takes are registered here; the
+// ones still open when ScummVM exits are freed by amigaos3FreeDosResources().
+// amigaos3UnLock()/amigaos3Close() only free what is still registered, so a
+// node destroyed after that function ran frees nothing twice.
+long amigaos3TrackLock(long lock);		// BPTR, returns it (0 is not tracked)
+void amigaos3UnLock(long lock);
+long amigaos3TrackFile(long fh);
+void amigaos3Close(long fh);
+void amigaos3FreeDosResources();
+
 class AmigaOS3DosReadStream final : public Common::SeekableReadStream {
 public:
 	static AmigaOS3DosReadStream *makeFromPath(const Common::String &path);

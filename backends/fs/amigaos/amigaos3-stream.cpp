@@ -30,6 +30,101 @@
 
 #include "backends/fs/amigaos/amigaos3-stream.h"
 
+namespace {
+
+enum { kLock = 0, kFile = 1 };
+
+struct DosResource {
+	DosResource *next;
+	long bptr;
+	int kind;
+};
+
+DosResource *s_resources = nullptr;
+struct SignalSemaphore s_resourceSem;
+bool s_resourceSemInit = false;
+
+void lockList() {
+	if (!s_resourceSemInit) {
+		Forbid();
+		if (!s_resourceSemInit) {
+			InitSemaphore(&s_resourceSem);
+			s_resourceSemInit = true;
+		}
+		Permit();
+	}
+	ObtainSemaphore(&s_resourceSem);
+}
+
+long track(long bptr, int kind) {
+	if (!bptr)
+		return 0;
+	DosResource *r = (DosResource *)AllocVec(sizeof(DosResource), MEMF_ANY);
+	if (!r)
+		return bptr;	// still usable, only not freed at exit
+	r->bptr = bptr;
+	r->kind = kind;
+	lockList();
+	r->next = s_resources;
+	s_resources = r;
+	ReleaseSemaphore(&s_resourceSem);
+	return bptr;
+}
+
+// removes bptr from the list: true if it was there
+bool untrack(long bptr, int kind) {
+	if (!bptr)
+		return false;
+	lockList();
+	DosResource **pp = &s_resources;
+	while (*pp && ((*pp)->bptr != bptr || (*pp)->kind != kind))
+		pp = &(*pp)->next;
+	DosResource *r = *pp;
+	if (r)
+		*pp = r->next;
+	ReleaseSemaphore(&s_resourceSem);
+	if (!r)
+		return false;
+	FreeVec(r);
+	return true;
+}
+
+} // End of anonymous namespace
+
+long amigaos3TrackLock(long lock) {
+	return track(lock, kLock);
+}
+
+void amigaos3UnLock(long lock) {
+	if (untrack(lock, kLock))
+		UnLock((BPTR)lock);
+}
+
+long amigaos3TrackFile(long fh) {
+	return track(fh, kFile);
+}
+
+void amigaos3Close(long fh) {
+	if (untrack(fh, kFile))
+		Close((BPTR)fh);
+}
+
+void amigaos3FreeDosResources() {
+	lockList();
+	DosResource *r = s_resources;
+	s_resources = nullptr;
+	ReleaseSemaphore(&s_resourceSem);
+	while (r) {
+		DosResource *next = r->next;
+		if (r->kind == kLock)
+			UnLock((BPTR)r->bptr);
+		else
+			Close((BPTR)r->bptr);
+		FreeVec(r);
+		r = next;
+	}
+}
+
 AmigaOS3DosReadStream *AmigaOS3DosReadStream::makeFromPath(const Common::String &path) {
 	BPTR fh = Open((CONST_STRPTR)path.c_str(), MODE_OLDFILE);
 	if (!fh)
@@ -44,7 +139,7 @@ AmigaOS3DosReadStream *AmigaOS3DosReadStream::makeFromPath(const Common::String 
 		return nullptr;
 	}
 
-	AmigaOS3DosReadStream *stream = new AmigaOS3DosReadStream((long)fh, size);
+	AmigaOS3DosReadStream *stream = new AmigaOS3DosReadStream(amigaos3TrackFile((long)fh), size);
 	if (!stream->_buffer) {
 		delete stream;
 		return nullptr;
@@ -59,7 +154,7 @@ AmigaOS3DosReadStream::AmigaOS3DosReadStream(long fh, int64 size)
 
 AmigaOS3DosReadStream::~AmigaOS3DosReadStream() {
 	if (_fh)
-		Close((BPTR)_fh);
+		amigaos3Close(_fh);
 	if (_buffer)
 		FreeVec(_buffer);
 }

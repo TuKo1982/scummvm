@@ -44,6 +44,7 @@
 #include "backends/keymapper/hardware-input.h"
 #include "backends/mixer/amigaos3/amigaos3-mixer.h"
 #include "backends/saves/default/default-saves.h"
+#include "backends/fs/amigaos/amigaos3-stream.h"
 #include "backends/timer/default/default-timer.h"
 #include "base/main.h"
 #include "common/config-manager.h"
@@ -87,6 +88,9 @@ static struct Process *s_timerProc = nullptr;
 static struct Task *s_mainTask = nullptr;
 static BYTE s_handshakeSig = -1;
 static DefaultTimerManager *s_timerManager = nullptr;
+// set by the timer process (under Forbid) just before its last Signal(): the
+// main task knows it is gone even when that signal was consumed earlier
+static volatile bool s_timerGone = false;
 
 static void timerProcEntry() {
 	struct MsgPort *port = CreateMsgPort();
@@ -113,6 +117,7 @@ static void timerProcEntry() {
 
 	// the main task frees our code only once we are gone
 	Forbid();
+	s_timerGone = true;
 	Signal(s_mainTask, 1UL << s_handshakeSig);
 }
 
@@ -124,6 +129,7 @@ static void initMainTask() {
 
 static bool startTimerProcess(DefaultTimerManager *manager) {
 	s_timerManager = manager;
+	s_timerGone = false;
 	SetSignal(0, 1UL << s_handshakeSig);
 	s_timerProc = CreateNewProcTags(
 		NP_Entry, (ULONG)timerProcEntry,
@@ -140,9 +146,13 @@ static bool startTimerProcess(DefaultTimerManager *manager) {
 static void stopTimerProcess() {
 	if (!s_timerProc)
 		return;
-	SetSignal(0, 1UL << s_handshakeSig);
-	Signal((struct Task *)s_timerProc, SIGBREAKF_CTRL_C);
-	Wait(1UL << s_handshakeSig);
+	// no SetSignal(0, ...) here: a process that already ended has signalled
+	Forbid();
+	if (!s_timerGone)
+		Signal((struct Task *)s_timerProc, SIGBREAKF_CTRL_C);
+	Permit();
+	while (!s_timerGone)
+		Wait(1UL << s_handshakeSig);
 	s_timerProc = nullptr;
 }
 
@@ -409,6 +419,12 @@ const char *__stdiowin = "NIL:";
 extern "C" void __chkabort(void) {
 }
 
+// AmigaOS does not free a program's DOS locks and file handles: release the
+// ones that ScummVM's engines left open (registered as last, runs last)
+static void freeDosResourcesAtExit() {
+	amigaos3FreeDosResources();
+}
+
 // any other exit(): the displays and the audio must still be shut down
 static void destroyAtExit() {
 	if (g_system && !s_destroyed)
@@ -421,6 +437,8 @@ int main(int argc, char *argv[]) {
 		fprintf(stderr, "ScummVM requires a 68040, 68060 or 68080 CPU\n");
 		return EXIT_FAILURE;
 	}
+
+	atexit(freeDosResourcesAtExit);
 
 	g_system = new OSystem_AmigaOS3();
 	assert(g_system);

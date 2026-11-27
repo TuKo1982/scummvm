@@ -109,7 +109,7 @@ AmigaOSFilesystemNode::AmigaOSFilesystemNode(const Common::String &p) {
 	if (examineLock(lock, isDir, _nProt)) {
 		if (isDir) {
 			_bIsDirectory = true;
-			_pFileLock = lock;
+			_pFileLock = (BPTR)amigaos3TrackLock((long)lock);
 			lock = 0;
 			_bIsValid = true;
 			addTrailingSlash(_sPath);
@@ -150,7 +150,7 @@ AmigaOSFilesystemNode::AmigaOSFilesystemNode(BPTR pLock, const char *pDisplayNam
 	if (examineLock(pLock, isDir, _nProt)) {
 		if (isDir) {
 			_bIsDirectory = true;
-			_pFileLock = DupLock(pLock);
+			_pFileLock = (BPTR)amigaos3TrackLock((long)DupLock(pLock));
 			_bIsValid = _pFileLock != 0;
 			addTrailingSlash(_sPath);
 		} else {
@@ -166,13 +166,13 @@ AmigaOSFilesystemNode::AmigaOSFilesystemNode(const AmigaOSFilesystemNode &node)
 	_bIsValid = node._bIsValid;
 	_bIsDirectory = node._bIsDirectory;
 	_sPath = node._sPath;
-	_pFileLock = node._pFileLock ? DupLock(node._pFileLock) : 0;
+	_pFileLock = node._pFileLock ? (BPTR)amigaos3TrackLock((long)DupLock(node._pFileLock)) : 0;
 	_nProt = node._nProt;
 }
 
 AmigaOSFilesystemNode::~AmigaOSFilesystemNode() {
 	if (_pFileLock)
-		UnLock(_pFileLock);
+		amigaos3UnLock((long)_pFileLock);
 }
 
 bool AmigaOSFilesystemNode::exists() const {
@@ -235,7 +235,7 @@ bool AmigaOSFilesystemNode::getChildren(AbstractFSList &myList, ListMode mode, b
 
 			if (isDir) {
 				// directory nodes keep a lock (used for listing and getParent())
-				entry->_pFileLock = Lock((CONST_STRPTR)childPath.c_str(), SHARED_LOCK);
+				entry->_pFileLock = (BPTR)amigaos3TrackLock((long)Lock((CONST_STRPTR)childPath.c_str(), SHARED_LOCK));
 				if (!entry->_pFileLock) {
 					delete entry;
 					continue;
@@ -338,7 +338,7 @@ AbstractFSList AmigaOSFilesystemNode::listVolumes() const {
 	// the volume nodes need a lock: take them outside of the DosList lock
 	for (AbstractFSList::iterator it = myList.begin(); it != myList.end(); ++it) {
 		AmigaOSFilesystemNode *entry = (AmigaOSFilesystemNode *)*it;
-		entry->_pFileLock = Lock((CONST_STRPTR)entry->_sPath.c_str(), SHARED_LOCK);
+		entry->_pFileLock = (BPTR)amigaos3TrackLock((long)Lock((CONST_STRPTR)entry->_sPath.c_str(), SHARED_LOCK));
 		if (!entry->_pFileLock)
 			entry->_bIsValid = false;
 	}
@@ -368,7 +368,7 @@ bool AmigaOSFilesystemNode::createDirectory() {
 		_bIsDirectory = true;
 		// a directory node keeps a lock
 		if (!_pFileLock)
-			_pFileLock = Lock((CONST_STRPTR)createPath.c_str(), SHARED_LOCK);
+			_pFileLock = (BPTR)amigaos3TrackLock((long)Lock((CONST_STRPTR)createPath.c_str(), SHARED_LOCK));
 		addTrailingSlash(_sPath);
 	} else {
 		debug(6, "createDirectory(): '%s' could not be created", createPath.c_str());
