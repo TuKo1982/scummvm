@@ -75,14 +75,15 @@ ApolloCrossDev GCC 6.5, `m68k-amigaos-gcc`, libnix):
 
 ```sh
 git clone --branch amigaos3-port https://github.com/TuKo1982/scummvm.git
-sh scummvm/dists/amigaos3/build-deps.sh   # Tremor + zlib -> ./prefix
+sh scummvm/dists/amigaos3/build-deps.sh   # Tremor, zlib, libpng -> ./prefix
 mkdir build-amiga && cd build-amiga
 ASFLAGS="-m68040" CXXFLAGS="-m68040 -m68881" LDFLAGS="-m68040 -m68881" \
 ../scummvm/configure --host=m68k-amigaos --backend=amigaos3 \
     --enable-release \
-    --disable-engine=hugo,director,cine,ultima,pink,wage \
+    --disable-engine=hugo,director,cine,ultima,pink,wage,pelrock \
     --with-tremor-prefix=$(pwd)/../prefix \
-    --with-zlib-prefix=$(pwd)/../prefix
+    --with-zlib-prefix=$(pwd)/../prefix \
+    --with-png-prefix=$(pwd)/../prefix
 make -j8
 m68k-amigaos-strip -o ScummVM scummvm
 ```
@@ -99,7 +100,7 @@ binary archive come from the ScummVM 2026.4.0 release.
 | `backends/mixer/amigaos3/` | ARNE and AHI audio |
 | `backends/events/amigaos3/` | Intuition input |
 | `backends/fs/amigaos/amigaos3-*` | dos.library files and buffered read stream |
-| `dists/amigaos3/build-deps.sh` | builds Tremor and zlib |
+| `dists/amigaos3/build-deps.sh` | builds Tremor, zlib and libpng |
 
 Tags: `ScummVM_SAGA_080-2026.4.0.1`, `ScummVM_SAGA_080-2026.4.0.2`.
 
