@@ -60,8 +60,7 @@ void MartianDuct::doDuct() {
 
 	_vm->_events->hideCursor();
 	_vm->_files->loadScreen(20, 0);
-	Resource *res = _vm->_files->loadFile(20, 1);
-	_vm->_objectsTable[20] = new SpriteResource(_vm, res);
+	_vm->_objectsTable[20] = new SpriteResource(_vm, 20, 1);
 	if (_vm->_inventory->_inv[40]._value == ITEM_IN_INVENTORY) {
 		// Show map if we have it.
 		_vm->_screen->plotImage(_vm->_objectsTable[20], 8, Common::Point(140, 10));
@@ -83,13 +82,6 @@ void MartianDuct::doDuct() {
 	drawArrowSprites();
 	drawArrowSprites2();
 	_vm->_room->_function = FN_NONE;
-
-	// FIXME: Quick HACK: skip this part
-	//g_system->displayMessageOnOSD(Common::U32String("Duct section not implemented yet!"));
-	//_vm->_flags[0x62] = 1;
-	//_vm->_flags[0x55] = 1;
-	//_vm->_room->_function = FN_CLEAR1;
-	// END HACK
 
 	while (!_vm->shouldQuit()) {
 		clearWorkScreenArea();
@@ -140,12 +132,10 @@ void MartianDuct::drawArrowSprites() {
 }
 
 void MartianDuct::drawArrowSprites2() {
-	_vm->_events->hideCursor();
 	_vm->_screen->plotImage(_vm->_objectsTable[20], 14, Common::Point(16, 0x58));
 	if (_mapLoc > 3 && _mapLoc < 13) {
 		_vm->_screen->plotImage(_vm->_objectsTable[20], 13, Common::Point(17, 0x59));
 	}
-	_vm->_events->showCursor();
 }
 
 void MartianDuct::clearWorkScreenArea() {
@@ -739,7 +729,7 @@ int MartianDuct::addPointsToMainPrimArray(int tempCount) {
 		_primZ2Array.resize(dstIdx + tempCount);
 	}
 
-    for (int srcidx = 0; srcidx < tempCount; srcidx += 2) {
+	for (int srcidx = 0; srcidx < tempCount; srcidx += 2) {
 		_primX1Array[dstIdx] = _tempPoints[srcidx].x;
 		_primY1Array[dstIdx] = _tempPoints[srcidx].y;
 		_primZ1Array[dstIdx] = _tempPoints[srcidx].z;

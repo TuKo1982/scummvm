@@ -23,7 +23,8 @@
 #define NANCY_UI_VIEWPORT_H
 
 #include "engines/nancy/time.h"
-#include "engines/nancy/video.h"
+#include "engines/nancy/commontypes.h"
+#include "engines/nancy/movieplayer.h"
 
 #include "engines/nancy/renderobject.h"
 
@@ -38,7 +39,7 @@ struct NancyInput;
 
 namespace UI {
 
-class Viewport : public Nancy::RenderObject {
+class Viewport : public RenderObject {
 public:
 	Viewport() :
 		RenderObject(6),
@@ -48,8 +49,8 @@ public:
 		_videoFormat(kLargeVideoFormat),
 		_stickyCursorPos(-1, -1),
 		_panningType(kPanNone),
-		_decoder(AVFDecoder::kLoadBidirectional),
-		_autoMove(false) {}
+		_autoMove(false),
+		_horizontalScroll(0) {}
 
 	virtual ~Viewport() { _decoder.close(); _fullFrame.free(); }
 
@@ -63,13 +64,21 @@ public:
 	void setPreviousFrame();
 
 	void setVerticalScroll(uint scroll);
+	void setHorizontalScroll(uint scroll);
 	void scrollUp(uint delta);
 	void scrollDown(uint delta);
 
-	uint16 getFrameCount() const { return _decoder.isVideoLoaded() ? _decoder.getFrameCount() : 0; }
+	uint16 getFrameCount() const { return _decoder.getFrameCount(); }
+	// For a background the player turns around in, from Nancy19 on
+	void enableFrameCache() { _decoder.enableFrameCache(); }
 	uint16 getCurFrame() const { return _currentFrame; }
 	uint16 getCurVerticalScroll() const { return _drawSurface.getOffsetFromOwner().y; }
+	uint16 getFullFrameHeight() const { return _fullFrame.h; }
 	uint16 getMaxScroll() const;
+
+	// The currently-visible scene background, in viewport-local coords. Used by
+	// puzzles that blend over the background (e.g. MirrorLight).
+	const Graphics::ManagedSurface &getBackground() const { return _drawSurface; }
 
 	Common::Rect convertViewportToScreen(const Common::Rect &viewportRect) const;
 	Common::Rect convertScreenToViewport(const Common::Rect &viewportRect) const;
@@ -78,6 +87,9 @@ public:
 	void enableEdges(byte edges);
 
 protected:
+	// Whether the frames of the loaded video need their alpha flattened, see setFrame()
+	enum FrameAlpha { kAlphaUnchecked, kAlphaOpaque, kAlphaNeedsFlattening };
+
 	void setEdgesSize(uint16 upSize, uint16 downSize, uint16 leftSize, uint16 rightSize);
 
 	Common::Rect _nonScrollZone;
@@ -88,10 +100,12 @@ protected:
 
 	byte _panningType;
 
-	AVFDecoder _decoder;
+	MoviePlayer _decoder;
 	uint16 _currentFrame;
 	uint16 _videoFormat;
+	uint _horizontalScroll;	// how far into a background wider than the viewport it shows
 	Graphics::ManagedSurface _fullFrame;
+	FrameAlpha _frameAlpha = kAlphaUnchecked;
 	Common::Rect _format1Bounds;
 	Common::Rect _format2Bounds;
 	Common::Point _stickyCursorPos;

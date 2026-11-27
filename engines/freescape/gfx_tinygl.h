@@ -76,7 +76,7 @@ public:
 
 	virtual void useColor(uint8 r, uint8 g, uint8 b) override;
 	virtual void polygonOffset(bool enabled) override;
-	virtual void depthTesting(bool enabled) override;
+	virtual void enableCulling(bool enabled) override;
 	virtual void setStippleData(byte *data) override;
 	virtual void useStipple(bool enabled) override;
 
@@ -97,6 +97,7 @@ public:
 
 	virtual void flipBuffer() override;
 	virtual void drawFloor(uint8 color) override;
+	virtual void fillViewportStippled(uint8 r1, uint8 g1, uint8 b1, uint8 r2, uint8 g2, uint8 b2, byte *stipple) override;
 	virtual Graphics::Surface *getScreenshot() override;
 
 	byte _defaultStippleArray[128] = {

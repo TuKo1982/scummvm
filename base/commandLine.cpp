@@ -180,7 +180,13 @@ static const char HELP_STRING4[] =
 	"  --enable-gs              Enable Roland GS mode for MIDI playback\n"
 	"  --output-channels=CHANNELS Select output channel count (e.g. 2 for stereo)\n"
 	"  --output-rate=RATE       Select output sample rate in Hz (e.g. 22050)\n"
-	"  --opl-driver=DRIVER      Select AdLib (OPL) emulator (db, mame"
+	"  --opl-driver=DRIVER      Select AdLib (OPL) emulator ("
+#ifndef DISABLE_MAME_OPL
+																	 "mame"
+#endif
+#ifndef DISABLE_DOSBOX_OPL
+																	 ", db"
+#endif
 #ifndef DISABLE_NUKED_OPL
 																	 ", nuked"
 #endif
@@ -396,6 +402,7 @@ void registerDefaults() {
 	ConfMan.registerDefault("gui_return_to_launcher_at_exit", false);
 	ConfMan.registerDefault("gui_launcher_chooser", "list");
 	ConfMan.registerDefault("grid_items_per_row", 4);
+	ConfMan.registerDefault("gui_kinetic_scrolling", true);
 	// Specify threshold for scanning directories in the launcher
 	// If number of game entries in scummvm.ini exceeds the specified
 	// number, then skip scanning. -1 = scan always
@@ -994,6 +1001,10 @@ Common::String parseCommandLine(Common::StringMap &settings, int argc, const cha
 			DO_LONG_OPTION_PATH("themepath")
 			END_OPTION
 
+			// This is for internal use only, intentianally not documented
+			DO_LONG_OPTION_BOOL("dump-all-dialogs")
+			END_OPTION
+
 			DO_LONG_OPTION("shader")
 				Common::SearchSet _shaderSet;
 				Common::generateZipSet(_shaderSet, "shaders.dat", "shaders*.dat");
@@ -1085,33 +1096,37 @@ static void listGames(const Common::String &engineID, bool jsonOutput) {
 			"------------------------------ -----------------------------------------------------------\n");
 	}
 
-	const PluginList &plugins = EngineMan.getPlugins(PLUGIN_TYPE_ENGINE);
-	for (const auto &plugin : plugins) {
-		const Plugin *p = EngineMan.findDetectionPlugin(plugin->getName());
-		/* If for some reason, we can't find the MetaEngineDetection for this Engine, just ignore it */
-		if (!p) {
-			continue;
-		}
+	bool first = true;
+	// The uncached plugin manager keeps only one engine plugin in memory at a time
+	PluginMan.loadFirstPlugin();
+	do {
+		const PluginList &plugins = EngineMan.getPlugins(PLUGIN_TYPE_ENGINE);
+		for (const auto &plugin : plugins) {
+			const Plugin *p = EngineMan.findDetectionPlugin(plugin->getName());
+			/* If for some reason, we can't find the MetaEngineDetection for this Engine, just ignore it */
+			if (!p) {
+				continue;
+			}
 
-		if (all || Common::find(engines.begin(), engines.end(), p->getName()) != engines.end()) {
-			PlainGameList list = p->get<MetaEngineDetection>().getSupportedGames();
-			bool first = true;
-			for (const auto &v : list) {
-				const Common::String &gameId = buildQualifiedGameName(p->get<MetaEngineDetection>().getName(), v.gameId);
-				if (jsonOutput) {
-					if (!first) {
-						printf(",\n");
+			if (all || Common::find(engines.begin(), engines.end(), p->getName()) != engines.end()) {
+				PlainGameList list = p->get<MetaEngineDetection>().getSupportedGames();
+				for (const auto &v : list) {
+					const Common::String &gameId = buildQualifiedGameName(p->get<MetaEngineDetection>().getName(), v.gameId);
+					if (jsonOutput) {
+						if (!first) {
+							printf(",\n");
+						} else {
+							printf("\n");
+						}
+						first = false;
+						printf("  \"%s\": \"%s\"", gameId.c_str(), v.description);
 					} else {
-						printf("\n");
+						printf("%-30s %s\n", gameId.c_str(), v.description);
 					}
-					first = false;
-					printf("  \"%s\": \"%s\"", gameId.c_str(), v.description);
-				} else {
-					printf("%-30s %s\n", gameId.c_str(), v.description);
 				}
 			}
 		}
-	}
+	} while (PluginMan.loadNextPlugin());
 	if (jsonOutput) {
 		printf("\n}\n");
 	}
@@ -1151,28 +1166,32 @@ static void listEngines(bool jsonOutput) {
 			"--------------- ------------------------------------------------------\n");
 	}
 
-	const PluginList &plugins = EngineMan.getPlugins(PLUGIN_TYPE_ENGINE);
 	bool first = true;
-	for (const auto &plugin : plugins) {
-		const Plugin *p = EngineMan.findDetectionPlugin(plugin->getName());
-		/* If for some reason, we can't find the MetaEngineDetection for this Engine, just ignore it */
-		if (!p) {
-			continue;
-		}
-
-		if (jsonOutput) {
-			if (!first) {
-				printf(",\n");
-			} else {
-				printf("\n");
-				first = false;
+	// The uncached plugin manager keeps only one engine plugin in memory at a time
+	PluginMan.loadFirstPlugin();
+	do {
+		const PluginList &plugins = EngineMan.getPlugins(PLUGIN_TYPE_ENGINE);
+		for (const auto &plugin : plugins) {
+			const Plugin *p = EngineMan.findDetectionPlugin(plugin->getName());
+			/* If for some reason, we can't find the MetaEngineDetection for this Engine, just ignore it */
+			if (!p) {
+				continue;
 			}
-			printf("  \"%s\": \"%s\"", p->get<MetaEngineDetection>().getName(),
-			       p->get<MetaEngineDetection>().getEngineName());
-		} else {
-			printf("%-15s %s\n", p->get<MetaEngineDetection>().getName(), p->get<MetaEngineDetection>().getEngineName());
+
+			if (jsonOutput) {
+				if (!first) {
+					printf(",\n");
+				} else {
+					printf("\n");
+					first = false;
+				}
+				printf("  \"%s\": \"%s\"", p->get<MetaEngineDetection>().getName(),
+				       p->get<MetaEngineDetection>().getEngineName());
+			} else {
+				printf("%-15s %s\n", p->get<MetaEngineDetection>().getName(), p->get<MetaEngineDetection>().getEngineName());
+			}
 		}
-	}
+	} while (PluginMan.loadNextPlugin());
 	if (jsonOutput) {
 		printf("\n}\n");
 	}
@@ -1562,7 +1581,7 @@ static Common::Error listSaves(const Common::String &singleTarget) {
 					   "  ---- ------------------------------------------------------\n");
 
 			for (const auto &x : saveList) {
-				printf("  %-4d %s\n", x.getSaveSlot(), x.getDescription().encode().c_str());
+				printf("  %-4d %s\n", x.getSaveSlot(), x.getDescription().c_str());
 				// TODO: Could also iterate over the full hashmap, printing all key-value pairs
 			}
 			atLeastOneFound = true;
@@ -2308,6 +2327,7 @@ bool processSettings(Common::String &command, Common::StringMap &settings, Commo
 		"render-mode",
 		"random-seed",
 		"renderer",
+		"dump-all-dialogs",
 		nullptr
 	};
 

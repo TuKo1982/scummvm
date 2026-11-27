@@ -21,6 +21,7 @@
 
 #include "common/file.h"
 #include "common/timer.h"
+#include "graphics/font.h"
 #include "graphics/macgui/macwindowborder.h"
 
 #include "graphics/macgui/mactext.h"
@@ -67,7 +68,11 @@ bool MacFontRun::equals(MacFontRun &to) {
 }
 
 Common::CodePage MacFontRun::getEncoding() {
-	if (wm->_mode & kWMModeWin95)
+	// Resolve the actual font before choosing an encoding. A legacy font
+	// family can fall back to a Unicode TrueType font; encoding its text as
+	// Mac Roman would turn non-ASCII letters into unrelated glyphs.
+	const Font *resolvedFont = getFont();
+	if ((wm->_mode & kWMModeWin95) || wm->_fontMan->isUnicodeFont(resolvedFont))
 		return Common::kUtf8;
 	return wm->_fontMan->getFontEncoding(fontId);
 }
@@ -136,10 +141,10 @@ MacText::MacText(MacWidget *parent, int x, int y, int w, int h, MacWindowManager
 		_defaultFormatting = MacFontRun(_wm);
 		_defaultFormatting.font = wm->_fontMan->getFont(*macFont);
 		byte r, g, b;
-		if (_wm->_pixelformat.bytesPerPixel == 4) {
-			_wm->decomposeColor<uint32>(fgcolor, r, g, b);
+		if (_wm->_pixelformat.isCLUT8()) {
+			_wm->getPaletteEntry(fgcolor, r, g, b);
 		} else {
-			_wm->decomposeColor<byte>(fgcolor, r, g, b);
+			_wm->_pixelformat.colorToRGB(fgcolor, r, g, b);
 		}
 		_defaultFormatting.setValues(_wm, macFont->getId(), macFont->getSlant(), macFont->getSize(), r, g, b);
 	} else {
@@ -166,7 +171,11 @@ MacText::MacText(const Common::U32String &s, MacWindowManager *wm, const MacFont
 		_defaultFormatting = MacFontRun(_wm, macFont->getId(), macFont->getSlant(), macFont->getSize(), 0, 0, 0);
 		_defaultFormatting.font = wm->_fontMan->getFont(*macFont);
 		byte r, g, b;
-		_wm->_pixelformat.colorToRGB(fgcolor, r, g, b);
+		if (_wm->_pixelformat.isCLUT8()) {
+			_wm->getPaletteEntry(fgcolor, r, g, b);
+		} else {
+			_wm->_pixelformat.colorToRGB(fgcolor, r, g, b);
+		}
 		_defaultFormatting.setValues(_wm, macFont->getId(), macFont->getSlant(), macFont->getSize(), r, g, b);
 	} else {
 		_defaultFormatting.font = NULL;
@@ -223,10 +232,16 @@ void MacText::init(uint32 fgcolor, uint32 bgcolor, int maxWidth, TextAlign textA
 		}
 	}
 
+	_charBoxMaskSurface = new ManagedSurface(_dims.width(), _dims.height(), Graphics::PixelFormat::createFormatCLUT8());
+	_charBoxMaskSurface->clear(0);
+	_glyphMaskSurface = new ManagedSurface(_dims.width(), _dims.height(), Graphics::PixelFormat::createFormatCLUT8());
+	_glyphMaskSurface->clear(0);
+
 	_selEnd = -1;
 	_selStart = -1;
 
 	_defaultFormatting.wm = _wm;
+	_defaultFormatting.fgcolor = fgcolor;
 
 	_canvas.splitString(_str, -1, _defaultFormatting);
 	recalcDims();
@@ -287,10 +302,15 @@ MacText::~MacText() {
 	g_system->getTimerManager()->removeTimerProc(&cursorTimerHandler);
 
 	_borderSurface.free();
+	_borderMaskSurface.free();
+	_charBoxMaskSurface->free();
+	_glyphMaskSurface->free();
 
 	delete _cursorRect;
 	delete _cursorSurface;
 	delete _cursorSurface2;
+	delete _charBoxMaskSurface;
+	delete _glyphMaskSurface;
 }
 
 WindowClick MacText::isInScrollBar(int x, int y) const {
@@ -331,10 +351,16 @@ void MacText::setScrollBar(bool enable) {
 void MacText::resizeScrollBar(int w, int h) {
 	_borderSurface.free();
 	_borderSurface.create(w, h, _wm->_pixelformat);
-	if (_wm->_pixelformat.bytesPerPixel == 1) {
+	if (_wm->_pixelformat.isCLUT8()) {
 		_borderSurface.clear(_wm->_colorGreen);
 	}
 	_scrollBorder.blitBorderInto(_borderSurface, kWindowBorderScrollbar | kWindowBorderActive);
+
+	_borderMaskSurface.free();
+	_borderMaskSurface.create(w, h, Graphics::PixelFormat::createFormatCLUT8());
+	_borderMaskSurface.clear(0);
+
+	_scrollBorder.blitBorderInto(_borderMaskSurface, kWindowBorderScrollbar | kWindowBorderActive, true, 0xff);
 }
 
 // this func returns the fg color of the first character we met in text
@@ -430,6 +456,8 @@ void MacText::enforceTextFont(uint16 fontId) {
 	for (uint i = 0; i < _canvas._text.size(); i++) {
 		for (uint j = 0; j < _canvas._text[i].chunks.size(); j++) {
 			_canvas._text[i].chunks[j].fontId = fontId;
+			_canvas._text[i].chunks[j].font = nullptr;
+			_canvas._text[i].chunks[j].getFont();
 		}
 	}
 
@@ -456,9 +484,8 @@ void MacText::setTextColor(uint32 color, uint32 line) {
 		return;
 	}
 
-	uint32 fgcol = _wm->findBestColor(color);
 	for (uint j = 0; j < _canvas._text[line].chunks.size(); j++) {
-		_canvas._text[line].chunks[j].fgcolor = fgcol;
+		_canvas._text[line].chunks[j].fgcolor = color;
 	}
 
 	// if we are calling this func separately, then here need a refresh
@@ -471,7 +498,8 @@ void MacText::getChunkPosFromIndex(int index, uint &lineNum, uint &chunkNum, uin
 	}
 	for (uint i = 0; i < _canvas._text.size(); i++) {
 		if (_canvas.getLineCharWidth(i) <= index) {
-			index -= _canvas.getLineCharWidth(i);
+			// include carriage return
+			index -= _canvas.getLineCharWidth(i) + 1;
 		} else {
 			lineNum = i;
 			chunkNum = _canvas._text[i].getChunkNum(&index);
@@ -489,8 +517,7 @@ void setTextColorCallback(MacFontRun &macFontRun, int color) {
 }
 
 void MacText::setTextColor(uint32 color, uint32 start, uint32 end) {
-	uint32 col = _wm->findBestColor(color);
-	setTextChunks(start, end, col, setTextColorCallback);
+	setTextChunks(start, end, color, setTextColorCallback);
 }
 
 void setTextSizeCallback(MacFontRun &macFontRun, int textSize) {
@@ -559,6 +586,8 @@ void MacText::setTextChunks(int start, int end, int param, void (*callback)(MacF
 
 void setTextFontCallback(MacFontRun &macFontRun, int fontId) {
 	macFontRun.fontId = fontId;
+	macFontRun.font = nullptr;
+	macFontRun.getFont();
 }
 
 void MacText::setTextFont(int fontId, int start, int end) {
@@ -567,6 +596,8 @@ void MacText::setTextFont(int fontId, int start, int end) {
 
 void setTextSlantCallback(MacFontRun &macFontRun, int textSlant) {
 	macFontRun.textSlant = textSlant;
+	macFontRun.font = nullptr;
+	macFontRun.getFont();
 }
 
 void MacText::setTextSlant(int textSlant, int start, int end) {
@@ -577,6 +608,8 @@ void MacText::enforceTextSlant(int textSlant) {
 	for (uint i = 0; i < _canvas._text.size(); i++) {
 		for (uint j = 0; j < _canvas._text[i].chunks.size(); j++) {
 			_canvas._text[i].chunks[j].textSlant = textSlant;
+			_canvas._text[i].chunks[j].font = nullptr;
+			_canvas._text[i].chunks[j].getFont();
 		}
 	}
 
@@ -643,41 +676,6 @@ void MacText::render() {
 		_canvas.render(0, _canvas._text.size());
 
 		_fullRefresh = false;
-
-#if 0
-		byte pal[256 * 3];
-		Common::DumpFile out;
-		Common::Path filename(Common::String::format("z-%p-1-image.png", (void *)this));
-		if (out.open(filename)) {
-			warning("Wrote: %s", filename.toString().c_str());
-			_canvas._surface->grabPalette(pal, 0, 256);
-			Image::writePNG(out, _canvas._surface->rawSurface(), pal);
-			out.flush();
-			out.close();
-		}
-
-		// set b/w palette for mask
-		memset(pal, 0, sizeof(pal));
-		pal[0xff * 3 + 0] = 0xff;
-		pal[0xff * 3 + 1] = 0xff;
-		pal[0xff * 3 + 2] = 0xff;
-
-		filename = Common::Path(Common::String::format("z-%p-2-glyphMask.png", (void *)this));
-		if (out.open(filename)) {
-			warning("Wrote: %s", filename.toString().c_str());
-			Image::writePNG(out, _canvas._glyphMask->rawSurface(), pal);
-			out.flush();
-			out.close();
-		}
-
-		filename = Common::Path(Common::String::format("z-%p-3-charBoxMask.png", (void *)this));
-		if (out.open(filename)) {
-			warning("Wrote: %s", filename.toString().c_str());
-			Image::writePNG(out, _canvas._charBoxMask->rawSurface(), pal);
-			out.flush();
-			out.close();
-		}
-#endif
 	}
 }
 
@@ -717,6 +715,20 @@ void MacText::recalcDims() {
 			}
 			_fullRefresh = true;
 			_contentIsDirty = true;
+
+			if (_charBoxMaskSurface) {
+				_charBoxMaskSurface->free();
+				delete _charBoxMaskSurface;
+				_charBoxMaskSurface = new ManagedSurface(_dims.width(), _dims.height(), Graphics::PixelFormat::createFormatCLUT8());
+				_charBoxMaskSurface->clear(0);
+			}
+
+			if (_glyphMaskSurface) {
+				_glyphMaskSurface->free();
+				delete _glyphMaskSurface;
+				_glyphMaskSurface = new ManagedSurface(_dims.width(), _dims.height(), Graphics::PixelFormat::createFormatCLUT8());
+				_glyphMaskSurface->clear(0);
+			}
 		}
 	}
 }
@@ -937,29 +949,104 @@ void MacText::removeLastLine() {
 	_canvas._textMaxHeight -= h;
 }
 
+void MacText::drawStep(ManagedSurface *g, ManagedSurface *src, ManagedSurface *border, int x, int y, int w, int h, int xoff, int yoff, uint32 tcolor, uint32 btcolor) {
+	// The fill covers the destination area the blits below write to, so it has
+	// to be expressed in destination coordinates and clipped to the surface:
+	// Common::Rect is 16 bit and asserts in its constructor, before any clipping
+	int fillRight = MIN<int>(xoff + w, g->w);
+	int fillBottom = MIN<int>(yoff + h, g->h);
+
+	if ((x + w < src->w || y + h < src->h) && xoff < fillRight && yoff < fillBottom)
+		g->fillRect(Common::Rect(xoff, yoff, fillRight, fillBottom), tcolor);
+
+	// blit shadow surface first
+	if (_canvas._textShadow)
+		g->blitFrom(*src, Common::Rect(MIN<int>(src->w, x), MIN<int>(src->h, y), MIN<int>(src->w, x + w), MIN<int>(src->h, y + h)), Common::Point(xoff + _canvas._textShadow, yoff + _canvas._textShadow));
+
+	g->simpleBlitFrom(*src, Common::Rect(MIN<int>(src->w, x), MIN<int>(src->h, y), MIN<int>(src->w, x + w), MIN<int>(src->h, y + h)), Common::Point(xoff, yoff));
+
+	if (_scrollBar && _scrollBorder.hasBorder(kWindowBorderScrollbar))
+		g->transBlitFrom(*border, Common::Rect(0, 0, border->w, border->h), Common::Point(0, 0), btcolor);
+}
+
 void MacText::draw(ManagedSurface *g, int x, int y, int w, int h, int xoff, int yoff) {
 	if (_canvas._text.empty())
 		return;
 
 	render();
 
-	if (x + w < _canvas._surface->w || y + h < _canvas._surface->h)
-		g->fillRect(Common::Rect(x + xoff, y + yoff, x + w + xoff, y + h + yoff), _canvas._tbgcolor);
+	drawStep(g, _canvas._surface, &_borderSurface, x, y, w, h, xoff, yoff, _canvas._tbgcolor, _wm->_pixelformat.isCLUT8() ? _wm->_colorGreen : 0);
 
-	// blit shadow surface first
-	if (_canvas._textShadow)
-		g->blitFrom(*_canvas._shadowSurface, Common::Rect(MIN<int>(_canvas._surface->w, x), MIN<int>(_canvas._surface->h, y), MIN<int>(_canvas._surface->w, x + w), MIN<int>(_canvas._surface->h, y + h)), Common::Point(xoff + _canvas._textShadow, yoff + _canvas._textShadow));
-
-	g->transBlitFrom(*_canvas._surface, Common::Rect(MIN<int>(_canvas._surface->w, x), MIN<int>(_canvas._surface->h, y), MIN<int>(_canvas._surface->w, x + w), MIN<int>(_canvas._surface->h, y + h)), Common::Point(xoff, yoff), _canvas._tbgcolor);
-
-	if (_scrollBar && _scrollBorder.hasBorder(kWindowBorderScrollbar)) {
-		uint32 transcolor = (_wm->_pixelformat.bytesPerPixel == 1) ? _wm->_colorGreen : 0;
-
-		g->transBlitFrom(_borderSurface, Common::Rect(0, 0, _borderSurface.w, _borderSurface.h), Common::Point(0, 0), transcolor);
-	}
+	//_canvas._surface->rawSurface().debugPrint(0, 0, 0, 0, 0, 1, 320);
+	//_canvas._glyphMask->rawSurface().debugPrint(0, 0, 0, 0, 0, 1, 320);
+	//_canvas._charBoxMask->rawSurface().debugPrint(0, 0, 0, 0, 0, 1, 320);
+	drawStep(_glyphMaskSurface, _canvas._glyphMask, &_borderMaskSurface, x, y, w, h, xoff, yoff, 0, 0);
+	drawStep(_charBoxMaskSurface, _canvas._charBoxMask, &_borderMaskSurface, x, y, w, h, xoff, yoff, 0, 0);
 
 	_contentIsDirty = false;
 	_cursorDirty = false;
+
+#if 0
+	byte pal[256 * 3];
+	Common::DumpFile out;
+	Common::Path filename(Common::String::format("z-%p-1-image.png", (void *)this));
+	if (out.open(filename)) {
+		warning("Wrote: %s", filename.toString().c_str());
+		_canvas._surface->grabPalette(pal, 0, 256);
+		Image::writePNG(out, _composeSurface->rawSurface(), pal);
+		out.flush();
+		out.close();
+	}
+
+	// set b/w palette for mask
+	for (int i = 0; i < 256; i++) {
+		pal[i * 3 + 0] = i;
+		pal[i * 3 + 1] = i;
+		pal[i * 3 + 2] = i;
+	}
+
+	filename = Common::Path(Common::String::format("z-%p-2-glyphMask.png", (void *)this));
+	if (out.open(filename)) {
+		warning("Wrote: %s", filename.toString().c_str());
+		Image::writePNG(out, _glyphMaskSurface->rawSurface(), pal);
+		out.flush();
+		out.close();
+	}
+
+	filename = Common::Path(Common::String::format("z-%p-2-charBoxMask.png", (void *)this));
+	if (out.open(filename)) {
+		warning("Wrote: %s", filename.toString().c_str());
+		Image::writePNG(out, _charBoxMaskSurface->rawSurface(), pal);
+		out.flush();
+		out.close();
+	}
+
+	if (_scrollBar) {
+		filename = Common::Path(Common::String::format("z-%p-2-borderMask.png", (void *)this));
+		if (out.open(filename)) {
+			warning("Wrote: %s", filename.toString().c_str());
+			Image::writePNG(out, _borderMaskSurface.rawSurface(), pal);
+			out.flush();
+			out.close();
+		}
+	}
+
+	filename = Common::Path(Common::String::format("z-%p-3-c-glyphMask.png", (void *)this));
+	if (out.open(filename)) {
+		warning("Wrote: %s", filename.toString().c_str());
+		Image::writePNG(out, _canvas._glyphMask->rawSurface(), pal);
+		out.flush();
+		out.close();
+	}
+
+	filename = Common::Path(Common::String::format("z-%p-3-c-charBoxMask.png", (void *)this));
+	if (out.open(filename)) {
+		warning("Wrote: %s", filename.toString().c_str());
+		Image::writePNG(out, _canvas._charBoxMask->rawSurface(), pal);
+		out.flush();
+		out.close();
+	}
+#endif
 }
 
 bool MacText::draw(bool forceRedraw) {
@@ -992,7 +1079,7 @@ bool MacText::draw(bool forceRedraw) {
 	if (!(_contentIsDirty || forceRedraw))
 		return true;
 
-	draw(_composeSurface, 0, _scrollPos, _canvas._surface->w, _scrollPos + _canvas._surface->h, offset.x, offset.y);
+	draw(_composeSurface, 0, _scrollPos, _canvas._surface->w, _canvas._surface->h, offset.x, offset.y);
 
 	for (int bb = 0; bb < _shadow; bb++) {
 		_composeSurface->hLine(_shadow, _composeSurface->h - _shadow + bb, _composeSurface->w, 0);
@@ -1166,12 +1253,12 @@ void MacText::drawSelection(int xoff, int yoff) {
 		numLines--;
 
 		byte *ptr = (byte *)_composeSurface->getBasePtr(x1, MIN<int>(y + yoff, maxSelectionHeight - 1));
+		byte *maskPtr = (byte *)_glyphMaskSurface->getBasePtr(x1, MIN<int>(y + yoff, maxSelectionHeight - 1));
 
-		for (int x = x1; x < x2; x++, ptr++)
-			if (*ptr == _canvas._tfgcolor)
-				*ptr = _canvas._tbgcolor;
-			else
-				*ptr = _canvas._tfgcolor;
+		for (int x = x1; x < x2; x++, ptr++, maskPtr++) {
+			*ptr = (*ptr == _canvas._tfgcolor) ? _canvas._tbgcolor : _canvas._tfgcolor;
+			*maskPtr = (*maskPtr == 0xff) ? 0x00 : 0xff;
+		}
 	}
 }
 
@@ -1629,7 +1716,7 @@ int MacText::getMouseWord(int x, int y) {
 	y += _scrollPos;
 
 	int dx, dy, row, col;
-	getLineCharacter(x, y, &dx, &dy, &row, &col);
+	getRowCol(x, y, &dx, &dy, &row, &col);
 
 	int index = 1;
 	bool inWhitespace = true;
@@ -1701,7 +1788,7 @@ int MacText::getMouseItem(int x, int y) {
 	y += _scrollPos;
 
 	int dx, dy, row, col;
-	getLineCharacter(x, y, &dx, &dy, &row, &col);
+	getRowCol(x, y, &dx, &dy, &row, &col);
 
 	// getMouseItem
 	// - starts from index 1
@@ -1997,7 +2084,10 @@ void MacText::insertChar(byte c, int *row, int *col) {
 
 	(*col)++;
 
-	if (_canvas.getLineWidth(*row) - oldw + chunkw > _canvas._maxWidth) { // Needs reshuffle
+	bool needsReshuffle = _canvas.getLineWidth(*row) - oldw + chunkw > _canvas._maxWidth;
+	needsReshuffle |= (_canvas._textAlignment != kTextAlignLeft);
+
+	if (needsReshuffle) {
 		_canvas.reshuffleParagraph(row, col, _defaultFormatting);
 		_fullRefresh = true;
 		recalcDims();
@@ -2081,10 +2171,14 @@ void MacText::deletePreviousCharInternal(int *row, int *col) {
 		int pos = *col - 1;
 		uint ch = _canvas._text[*row].getChunkNum(&pos);
 
-		if (pos == (int)_canvas._text[*row].chunks[ch].text.size())
-			pos--;
+		int size = (int)_canvas._text[*row].chunks[ch].text.size();
 
-		_canvas._text[*row].chunks[ch].text.deleteChar(pos);
+		if (size > 0) {
+			if (pos == size)
+				pos--;
+
+			_canvas._text[*row].chunks[ch].text.deleteChar(pos);
+		}
 
 		(*col)--;
 	}

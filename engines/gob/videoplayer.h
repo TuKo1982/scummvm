@@ -50,12 +50,14 @@ class DataStream;
 class VideoPlayer {
 public:
 	enum Flags {
-		kFlagNone                  = 0x000000,
-		kFlagUseBackSurfaceContent = 0x000040, ///< Use the back surface as a video "base".
-		kFlagFrontSurface          = 0x000080, ///< Draw directly into the front surface.
-		kFlagNoVideo               = 0x000100, ///< Only sound.
-		kFlagOtherSurface          = 0x000800, ///< Draw into a specific sprite.
-		kFlagScreenSurface         = 0x400000  ///< Draw into a newly created sprite of screen dimensions.
+		kFlagNone                               = 0x000000,
+		kFlagUseBackSurfaceContentOrDoubleVideo = 0x000040, ///< Use the back surface as a video "base".
+		// In later version of the engine, this 0x40 flag indicates instead that the video should be doubled.
+		kFlagFrontSurface                       = 0x000080, ///< Draw directly into the front surface.
+		kFlagNoVideo                            = 0x000100, ///< Only sound.
+		kFlagOtherSurface                       = 0x000800, ///< Draw into a specific sprite.
+		kFlagVideoSequence                      = 0x008000, ///< Play a video sequence defined in a "VMS" file alongside the VMD.
+		kFlagScreenSurface                      = 0x400000  ///< Draw into a newly created sprite of screen dimensions.
 	};
 
 	/** Video format. */
@@ -107,8 +109,6 @@ public:
 		int slot; ///< Explicit slot index (-1 = auto).
 		bool reuseSlotWitSameFilename;
 
-		bool noWaitSound;
-
 		Properties();
 	};
 
@@ -134,11 +134,18 @@ public:
 
 	bool play(int slot, Properties &properties);
 	void waitEndFrame(int slot, bool onlySound = false);
+
+	// Videos split into sequences (".VMS" file), with key frames (".KEY" file)
+	void loadSequences(int slot);
+	bool findSequence(int slot, int16 id, int32 &startFrame, int32 &endFrame) const;
+	void seek(int slot, int32 frame);
+	void stopSound(int slot);
 	int32 getExpectedFrameFromCurrentTime(int slot);
 
 	bool isPlayingLive() const;
 	bool isSoundPlaying() const;
 
+	void setAutoUpdate(int slot, bool value);
 	void updateVideos(bool force = false, int exceptSlot = -1);
 	void liveVideosLoop();
 
@@ -158,6 +165,8 @@ public:
 	bool   hasVideo          (int slot = 0) const;
 
 
+	bool getFrameCoords(int slot, int16 frame, int16 &x, int16 &y, int16 &width, int16 &height) const;
+
 	const Common::List<Common::Rect> *getDirtyRects(int slot = 0) const;
 
 	bool                      hasEmbeddedFile(const Common::String &fileName, int slot = 0) const;
@@ -173,17 +182,32 @@ public:
 			int32 transp = -1, bool yAxisReflexion = false) const;
 
 private:
+	struct Sequence {
+		int16 id;
+		int16 startFrame;
+		int16 endFrame;
+	};
+
 	struct Video {
 		::Video::CoktelDecoder *decoder;
 		Common::String fileName;
 
+		Common::Array<Sequence> sequences; ///< Sequences defined in a ".VMS" file alongside the VMD.
+		bool sequencesLoaded;
+
 		SurfacePtr surface;
+		SurfacePtr tmpSurfDouble; ///< Intermediate 1x surface for video doubling
+		int16 doubleVideoDestX;   ///< Saved destination X on target surface for the doubled video
+		int16 doubleVideoDestY;   ///< Saved destination Y on target surface for the doubled video
 		Common::SharedPtr<Graphics::Surface> tmpSurfBppConversion;
 		uint32 *highColorMap;
 
 		Properties properties;
 
+		bool doubleVideo; ///< Should the video be doubled (each pixel drawn as a 2x2 block)
 		bool live;
+		bool useBackSurface;
+		bool autoUpdate; ///< Should the video be automatically advanced by updateVideos()
 
 		Video();
 

@@ -31,10 +31,10 @@
 namespace Kyra {
 
 class EoBCoreEngine;
-class SegaRenderer;
+class SegaCDRenderer;
 class SegaAnimator;
 class Screen_EoB : public Screen {
-friend class SegaRenderer;
+friend class SegaCDRenderer;
 public:
 	// The purpose of this enum is to keep better track of which page is used
 	// when and for which purpose. We use the pages for more backup operations
@@ -57,6 +57,7 @@ public:
 	~Screen_EoB() override;
 
 	bool init() override;
+	void enableHiColorMode(bool enabled) override;
 
 	void setClearScreenDim(int dim);
 	void clearCurDim();
@@ -102,11 +103,12 @@ public:
 	int getRectSize(int w, int h) override;
 
 	void setFadeTable(const uint8 *table);
-	void createFadeTable(const uint8 *palData, uint8 *dst, uint8 rootColor, uint8 weight);
-	void createFadeTable16bit(const uint16 *palData, uint16 *dst, uint16 rootColor, uint8 weight);
+	void createColorFadeTable(const uint8 *palData, uint8 *dst, uint8 rootColor, uint8 weight);
+	void createHiColorFadeTable(const uint16 *palData, void *dst, uint8 rootColor, uint8 weight);
 
-	const uint16 *getCGADitheringTable(int index);
-	const uint8 *getEGADitheringTable();
+	const uint16 *getCGADitheringTable(int index) const;
+	const uint8 *getEGADitheringTable() const;
+	int bytesPerPixel() const;
 
 	bool loadFont(FontId fontId, const char *filename) override;
 
@@ -158,27 +160,31 @@ public:
 	uint8 *sega_convertShape(const uint8 *src, int w, int h, int pal, int hOffs = 0);
 	void sega_encodeShapesFromSprites(const uint8 **dst, const uint8 *src, int numShapes, int w, int h, int pal, bool removeSprites = true);
 
-	SegaRenderer *sega_getRenderer() const { return _segaRenderer; }
+	SegaCDRenderer *sega_getRenderer() const { return _segaRenderer; }
 	SegaAnimator *sega_getAnimator() const { return _segaAnimator; }
 
 private:
 	void updateDirtyRects() override;
 	void ditherRect(const uint8 *src, uint8 *dst, int dstPitch, int srcW, int srcH, int colorKey = -1);
 
-	void drawShapeSetPixel(uint8 *dst, uint8 col);
+	template<typename pixelType, bool shapeFading> void drawShapeSetPixel(uint8 *dst, uint8 col);
 	void scaleShapeProcessLine2Bit(uint8 *&shpDst, const uint8 *&shpSrc, uint32 transOffsetDst, uint32 transOffsetSrc);
 	void scaleShapeProcessLine4Bit(uint8 *&dst, const uint8 *&src);
 	bool posWithinRect(int posX, int posY, int x1, int y1, int x2, int y2);
 
-	void setPagePixel16bit(int pageNum, int x, int y, uint16 color);
+	void setPagePixelHiCol(int pageNum, int x, int y, int color);
 
 	void generateEGADitheringTable(const Palette &pal);
 	void generateCGADitheringTables(const uint8 *mappingData);
 
+	typedef void (Screen_EoB::*DrawShapePlotFunc)(uint8*, uint8);
+	static const DrawShapePlotFunc _drawShapePixelFuncs[4];
+	DrawShapePlotFunc _drawShapeSetPixel;
+
 	int _dsDiv, _dsRem, _dsScaleTrans;
 	uint8 *_cgaScaleTable;
 	int16 _gfxX, _gfxY;
-	uint16 _gfxCol;
+	int _gfxCol;
 	const uint8 *_gfxMaxY;
 
 	int16 _dsX1, _dsX2, _dsY1, _dsY2;
@@ -189,7 +195,7 @@ private:
 
 	uint8 *_dsTempPage;
 	uint8 *_shpBuffer;
-	uint8 *_convertHiColorBuffer;
+	uint8 *_hiColorConvertBuffer;
 
 	uint16 *_cgaDitheringTables[2];
 	const uint8 *_cgaMappingDefault;
@@ -199,7 +205,7 @@ private:
 
 	Common::String _cpsFilePattern;
 
-	const uint16 _cursorColorKey16Bit;
+	const uint16 _hiColorCursorColorKey;
 
 	static const uint8 _egaMatchTable[];
 	static const ScreenDim _screenDimTableIntl[];
@@ -219,7 +225,7 @@ private:
 
 	PaletteFader *_palFaders;
 	bool _specialColorReplace;
-	SegaRenderer *_segaRenderer;
+	SegaCDRenderer *_segaRenderer;
 	SegaAnimator *_segaAnimator;
 	uint16 _segaCurPalette[64];
 	uint16 *_segaCustomPalettes;
@@ -273,7 +279,7 @@ public:
 	bool usesOverlay() const override { return _useOverlay; }
 	int getCharWidth(uint16 c) const override;
 	void setColorMap(const uint8 *src) override;
-	void set16bitColorMap(const uint16 *src) override { _colorMap16bit = src; }
+	void setHiColorMap(const uint32 *src) override { _hiColorMap = src; }
 	void setStyles(int styles) override { _style = styles; }
 	void drawChar(uint16 c, byte *dst, int pitch, int bpp) const override;
 
@@ -296,7 +302,7 @@ private:
 	void drawCharIntern(uint16 c, byte *dst, int pitch, int bpp, int col1, int col2) const;
 	virtual uint16 convert(uint16 c) const;
 	Common::RenderMode _renderMode;
-	const uint16 *_colorMap16bit;
+	const uint32 *_hiColorMap;
 	bool _remapCharacters;
 
 	static uint16 *_cgaDitheringTable;

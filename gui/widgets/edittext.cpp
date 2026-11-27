@@ -20,6 +20,7 @@
  */
 
 #include "common/system.h"
+#include "common/translation.h"
 #include "common/unicode-bidi.h"
 #include "gui/widgets/edittext.h"
 #include "gui/gui-manager.h"
@@ -30,7 +31,7 @@ namespace GUI {
 
 EditTextWidget::EditTextWidget(GuiObject *boss, int x, int y, int w, int h, bool scale, const Common::U32String &text, const Common::U32String &tooltip, uint32 cmd, uint32 finishCmd, ThemeEngine::FontStyle font)
 	: EditableWidget(boss, x, y - 1, w, h + 2, scale, tooltip, cmd) {
-	setFlags(WIDGET_ENABLED | WIDGET_CLEARBG | WIDGET_RETAIN_FOCUS | WIDGET_WANT_TICKLE);
+	setFlags(WIDGET_ENABLED | WIDGET_CLEARBG | WIDGET_WANT_TICKLE);
 	_type = kEditTextWidget;
 	_finishCmd = finishCmd;
 
@@ -46,7 +47,7 @@ EditTextWidget::EditTextWidget(GuiObject *boss, int x, int y, int w, int h, cons
 
 EditTextWidget::EditTextWidget(GuiObject *boss, const Common::String &name, const Common::U32String &text, const Common::U32String &tooltip, uint32 cmd, uint32 finishCmd, ThemeEngine::FontStyle font)
 	: EditableWidget(boss, name, tooltip, cmd) {
-	setFlags(WIDGET_ENABLED | WIDGET_CLEARBG | WIDGET_RETAIN_FOCUS | WIDGET_WANT_TICKLE);
+	setFlags(WIDGET_ENABLED | WIDGET_CLEARBG | WIDGET_WANT_TICKLE);
 	_type = kEditTextWidget;
 	_finishCmd = finishCmd;
 
@@ -141,6 +142,19 @@ Common::Rect EditTextWidget::getEditRect() const {
 	Common::Rect r(2 + _leftPadding, 1, 2 + _leftPadding + editWidth, 1 + editHeight);
 
 	return r;
+}
+
+Common::U32String EditTextWidget::getSpokenDescription() const {
+	// Name the field by the text before it, or its tooltip. Fall back on
+	// naming the kind of control only when there is neither, so that an
+	// unlabelled field is still audible rather than silent.
+	// I18N: Spoken by text-to-speech to name an unlabelled text entry field
+	Common::U32String description = findSpokenName(_("edit text"));
+
+	if (!_editString.empty())
+		description += Common::U32String(", ") + _editString;
+
+	return description;
 }
 
 void EditTextWidget::receivedFocusWidget() {

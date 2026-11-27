@@ -360,7 +360,7 @@ void MacGuiImpl::addMenu(Graphics::MacMenu *menu, int menuId) {
 		}
 
 		// Floppy version
-		if (_vm->_game.id == GID_INDY4 && !string.contains("Smooth Graphics") && id == 3) {
+		if (_vm->_game.id == GID_INDY4 && !_vm->_isModernMacVersion && !string.contains("Smooth Graphics") && id == 3) {
 			string += ";(-;Smooth Graphics";
 		}
 	}
@@ -1290,6 +1290,29 @@ void MacGuiImpl::drawFakeDriveLabel(MacDialogWindow *window, Common::Rect r, con
 		iconRect.moveTo(r.left, r.top);
 
 	drawBitmap(window->innerSurface(), iconRect, hardDriveIcon, black);
+}
+
+void MacGuiImpl::queryQuit(bool returnToLauncher) {
+	Common::EventManager *eventMan = _system->getEventManager();
+	Common::Event event;
+
+	// Flush any remaining QUIT events
+	while (eventMan->pollEvent(event))
+		;
+
+	eventMan->resetQuit();
+	eventMan->resetReturnToLauncher();
+
+	if (!(ConfMan.hasKey("confirm_exit") && ConfMan.getBool("confirm_exit")) || runQuitDialog()) {
+		_vm->_quitByGUIPrompt = true;
+		if (returnToLauncher) {
+			Common::Event fakeEvent;
+			event.type = Common::EVENT_RETURN_TO_LAUNCHER;
+			eventMan->pushEvent(event);
+		} else {
+			_vm->quitGame();
+		}
+	}
 }
 
 bool MacGuiImpl::runQuitDialog() {

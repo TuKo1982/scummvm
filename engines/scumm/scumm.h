@@ -345,6 +345,18 @@ class ResourceManager;
 #define AMIGA_PAL_VBLANK_RATE  200.0
 
 /**
+ * C64 timing constants
+ *
+ * While we don't detect from the game if it's for PAL or NTSC, we
+ * do allow the user to specify by using an engine setting. The music
+ * plays slower on PAL systems, so we have to adjust the frame rate
+ * from 60Hz for NTSC to 50Hz for PAL.
+ */
+
+#define C64_NTSC_VBLANK_RATE 240.0
+#define C64_PAL_VBLANK_RATE  200.0
+
+/**
  * Game saving/loading outcome codes
  */
 
@@ -499,8 +511,21 @@ enum ScummAction {
 	kScummActionInsaneAttack,
 	kScummActionInsaneSwitch,
 	kScummActionInsaneCheat,
+	kScummActionInsaneBack,
+	kScummActionInsaneSkip,
 
 	kScummActionCount
+};
+
+enum ScummBackendAction {
+	kScummBackendActionRebel1AxisUp = 11000,
+	kScummBackendActionRebel1AxisDown,
+	kScummBackendActionRebel1AxisLeft,
+	kScummBackendActionRebel1AxisRight,
+	kScummBackendActionRebel2AxisUp,
+	kScummBackendActionRebel2AxisDown,
+	kScummBackendActionRebel2AxisLeft,
+	kScummBackendActionRebel2AxisRight
 };
 
 extern const char *const insaneKeymapId;
@@ -553,6 +578,7 @@ public:
 	bool _enableAudioOverride = false;
 	bool _enableCOMISong = false;
 	bool _isAmigaPALSystem = false;
+	bool _isC64PALSystem = false;
 	bool _quitFromScriptCmd = false;
 	bool _isHE995 = false;
 	bool _enableHECompetitiveOnlineMods = false;
@@ -589,6 +615,7 @@ public:
 	bool canLoadGameStateCurrently(Common::U32String *msg = nullptr) override;
 	Common::Error saveGameState(int slot, const Common::String &desc, bool isAutosave = false) override;
 	bool canSaveGameStateCurrently(Common::U32String *msg = nullptr) override;
+	Common::String getSaveStateName(int slot) const override { return makeSavegameName(slot, false); }
 
 	void pauseEngineIntern(bool pause) override;
 
@@ -747,6 +774,7 @@ protected:
 
 	void initBanners();
 	Common::KeyState showBannerAndPause(int bannerId, int32 waitTime, const char *msg, ...);
+	bool showBannerAndPauseForTextInput(int bannerId, const char *prompt, Common::String &input, uint maxLength = 255);
 	Common::KeyState showOldStyleBannerAndPause(const char *msg, int color, int32 waitTime);
 	Common::KeyState printMessageAndPause(const char *msg, int color, int32 waitTime, bool drawOnSentenceLine);
 
@@ -875,10 +903,13 @@ public:
 		bool _sputmCmdActive = false;
 		byte _sputmCmdEnterCount = 0;
 		Common::String _sputmCmdBuf;
-		
-		bool tryLoadPlayback(ScummEngine *engine);
+		Common::String _name;
+
+		void reset();
+		bool tryLoadPlayback(ScummEngine *engine, const Common::Path &path = Common::Path("demo.rec"));
+		bool startPlayback(ScummEngine *engine);
 		void playbackPump(ScummEngine *engine);
-		
+
 		//MI2 DOS NI Demo specific playback helpers
 		void mi2DemoArmPlaybackByRoom(ScummEngine *engine);
 		void mi2DemoPlaybackJumpRoom(ScummEngine *engine, int room);
@@ -1025,6 +1056,7 @@ protected:
 
 	/* Script VM - should be in Script class */
 	uint32 _localScriptOffsets[1024];
+	Common::HashMap<int, byte *> _scriptOverrides;
 	const byte *_scriptPointer = nullptr;
 	const byte *_scriptOrgPointer = nullptr;
 	const byte * const *_lastCodePtr = nullptr;
@@ -1070,6 +1102,7 @@ protected:
 	virtual void runInventoryScript(int i);
 	virtual void runInventoryScriptEx(int i);
 	virtual void checkAndRunSentenceScript();
+	bool monkey1HermanNoteWorkaround(const SentenceTab &st);
 	void runExitScript();
 	void runEntryScript();
 	void runQuitScript();
@@ -1152,6 +1185,8 @@ protected:
 //	void nukeResource(ResType type, ResId idx);
 	int getResourceRoomNr(ResType type, ResId idx);
 	virtual uint32 getResourceRoomOffset(ResType type, ResId idx);
+
+	void scriptOverride(ResId room, int script);
 
 public:
 	int getResourceSize(ResType type, ResId idx);
@@ -1480,6 +1515,9 @@ protected:
 	bool _supportsEGADithering = false;
 	bool _enableSegaShadowMode = false;
 
+	void getHotspotPositions(Common::Array<Graphics::HotspotInfo> &hotspots) override;
+	Graphics::HotspotRenderer *createHotspotRenderer() override;
+	bool hideCursorForHotspots() const override { return false; }
 	virtual void drawDirtyScreenParts();
 	void updateDirtyScreen(VirtScreenNumber slot);
 	void drawStripToScreen(VirtScreen *vs, int x, int width, int top, int bottom);
@@ -1718,7 +1756,7 @@ protected:
 	void wrapSegaCDText();
 	void debugMessage(const byte *msg);
 	virtual void showMessageDialog(const byte *msg);
-	
+
 #ifdef USE_TTS
 	void sayText(const Common::String &text, Common::TextToSpeechManager::Action action = Common::TextToSpeechManager::QUEUE) const;
 	void stopTextToSpeech() const;

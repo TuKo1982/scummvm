@@ -98,21 +98,21 @@ public:
 
 	void loadCastLibMapping(Common::SeekableReadStreamEndian &stream);
 	bool loadArchive();
-	void setArchive(Archive *archive);
-	Archive *getArchive() const { return _movieArchive; };
+	void setArchive(Common::SharedPtr<Archive> archive);
+	Common::SharedPtr<Archive> getArchive() const { return _movieArchive; };
 	Common::String getMacName() const { return _macName; }
 	Window *getWindow() const { return _window; }
 	DirectorEngine *getVM() const { return _vm; }
 	Cast *getCast() const { return _casts.getValOrDefault(DEFAULT_CAST_LIB, nullptr); }
 	Cast *getCast(CastMemberID memberID);
-	Cast *getCastByLibResourceID(int libresourceID);
+	Cast *getCastByLibResourceID(uint32 libresourceID);
 	Cast *getSharedCast() const { return _sharedCast; }
 	const Common::HashMap<int, Cast *> *getCasts() const { return &_casts; }
 	Score *getScore() const { return _score; }
 
 	void clearSharedCast();
 	void loadSharedCastsFrom(Common::Path &filename);
-	Archive *loadExternalCastFrom(Common::Path &filename);
+	Common::SharedPtr<Archive> loadExternalCastFrom(Common::Path &filename);
 	bool loadCastLibFrom(uint16 libId, Common::Path &filename);
 
 	CastMember *getCastMember(CastMemberID memberID);
@@ -127,6 +127,7 @@ public:
 	CastMemberInfo *getCastMemberInfo(CastMemberID memberID);
 	bool isValidCastMember(CastMemberID memberID, CastType type);
 	const Stxt *getStxt(CastMemberID memberID);
+	int getMaxCastID();
 
 
 	LingoArchive *getMainLingoArch();
@@ -135,7 +136,7 @@ public:
 	Symbol getHandler(const Common::String &name, uint16 castLibHint = 0);
 
 	// lingo/lingo-events.cpp
-	bool processEvent(Common::Event &event);
+	bool processSysEvent(Common::Event &event);
 	void broadcastEvent(LEvent event);
 
 	// lingo/lingo-events.cpp
@@ -143,6 +144,9 @@ public:
 	void resolveScriptEvent(LingoEvent &event);
 	void processEvent(LEvent event, int targetId = 0);
 	void queueInputEvent(LEvent event, int targetId = 0, Common::Point pos = Common::Point(-1, -1));
+	bool processInputEvent(LEvent event, int targetId = 0, Common::Point pos = Common::Point(-1, -1));
+
+	Common::String formatMovieInfo();
 
 private:
 	void loadFileInfo(Common::SeekableReadStreamEndian &stream);
@@ -151,7 +155,7 @@ private:
 	void queueSpriteEvent(Common::Queue<LingoEvent> &queue, LEvent event, int eventId, int spriteId);
 
 public:
-	Archive *_movieArchive;
+	Common::SharedPtr<Archive> _movieArchive;
 	uint16 _version;
 	Common::Platform _platform;
 	Common::Rect _movieRect;
@@ -161,12 +165,16 @@ public:
 	CastMemberID _currentMouseDownCastID;
 	CastMemberID _currentMouseDownSpriteScriptID;
 	bool _currentMouseDownSpriteImmediate;
+	CastMemberID _currentKeyDownCastID;
+	CastMemberID _currentKeyDownSpriteScriptID;
+	bool _currentKeyDownSpriteImmediate;
 	uint16 _currentEditableTextChannel;
 	uint32 _lastEventTime;
 	uint32 _lastRollTime;
 	uint32 _lastClickTime;
 	uint32 _lastClickTime2;
 	Common::Point _lastClickPos;
+	Common::Point _lastMousePos;
 	uint32 _lastKeyTime;
 	uint32 _lastTimerReset;
 	uint32 _stageColor;
@@ -182,10 +190,6 @@ public:
 
 	int _nextEventId;
 	Common::Queue<LingoEvent> _inputEventQueue;
-
-	uint16 _key;
-	int _keyCode;
-	byte _keyFlags;
 
 	int _selStart;
 	int _selEnd;
@@ -211,6 +215,15 @@ public:
 	// This flag will be set when the user's interaction (mouse and key events like mouseUp, keyUp)
 	// shouldn't be recorded as movie event, which may cause undesirable change in the lingo script
 	bool _inGuiMessageBox = false;
+
+	// Set for a movie loaded inside a cast member. It shares the host's
+	// window but never owns the stage, so loadArchive() must not resize
+	// or recolour it.
+	bool _isEmbedded = false;
+
+	// For an embedded movie, the movie that hosts it. Its scripts share the
+	// host's handler scope, so getHandler() falls back to the parent.
+	Movie *_parentMovie = nullptr;
 
 private:
 	Window *_window;

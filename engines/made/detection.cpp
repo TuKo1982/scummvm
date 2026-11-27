@@ -28,9 +28,13 @@
 
 static const PlainGameDescriptor madeGames[] = {
 	{"manhole", "The Manhole"},
-	{"rtz", "Return to Zork"},
-	{"lgop2", "Leather Goddesses of Phobos 2"},
+	{"manholene", "The Manhole: New and Enhanced!"},
+	{"manholeme", "The Manhole: Masterpiece Edition"},
 	{"rodney", "Rodney's Funscreen"},
+	{"lgop2", "Leather Goddesses of Phobos 2"},
+	{"rtz", "Return to Zork"},
+	{"rsbestnde", "Richard Scarry's Best Neighborhood Disc Ever!"},
+	{"rsbusynde", "Richard Scarry's Busiest Neighborhood Disc Ever!"},
 	{nullptr, nullptr}
 };
 
@@ -67,6 +71,7 @@ ADDetectedGame MadeMetaEngineDetection::fallbackDetect(const FileMap &allFiles, 
 	Made::g_fallbackDesc.gameID = 0;
 	Made::g_fallbackDesc.features = 0;
 	Made::g_fallbackDesc.version = 3;
+	Made::g_fallbackDesc.subVersion = 0;
 
 	//return (const ADGameDescription *)&Made::g_fallbackDesc;
 	return ADDetectedGame();

@@ -35,18 +35,39 @@ namespace Access {
 
 class AccessEngine;
 
-enum BoxType { TYPE_0 = 0, TYPE_1 = 1, TYPE_2 = 2, TYPE_3 = 3, kBoxTypeFileDialog = 4 };
+// MM/Amazon uses an enum, Noctropolis uses flags.
+enum BoxType {
+	kBoxTypeNone = 0,
+	kBoxTypeList = 1,
+	kBoxTypeNormal = 2,
+	kBoxTypeFileList = 3,
+	kBoxTypeFileDialog = 4,
+
+	kTextBoxNoctPlain = 1,
+	kTextBoxNoctCaption = 2,
+	kTextBoxNoctCenter = 4,
+};
 
 class BubbleBox : public Manager {
 private:
 	int _startItem, _startBox;
-	int _charCol, _rowOff;
+	int _rowOff;
 	Common::Point _fileStart;
 	Common::Point _fileOff;
 	int _boxStartX, _boxStartY;
 	int _boxEndX, _boxEndY;
 	int _bIconStartX, _bIconStartY;
 	int _boxPStartX, _boxPStartY;
+
+	int _btnId1;
+	int _btnX1;
+	int _btnId2;
+	int _btnX2;
+	int _btnId3;
+	int _btnX3;
+
+	Common::Rect _btnUpPos;
+	Common::Rect _btnDownPos;
 
 	void displayBoxData();
 	void drawSelectBox();
@@ -55,23 +76,16 @@ private:
 	 */
 	void printBubble_v1(const Common::String &msg);
 	void printBubble_v2(const Common::String &msg);
+	void printBubble_v3(const Common::String &msg);
 
 public:
 	BoxType _type;
 	Common::Rect _bounds;
 	Common::StringArray _nameIndex;
-	Common::String _bubbleTitle;
-	Common::String _bubbleDisplStr;
+	Common::String _bubbleTitle; // the active default "script" title
+	Common::String _bubbleDisplStr; // the title that will be drawn on the next bubble
 	Common::String _tempList[60];
 	int _tempListIdx[60];
-	int _btnId1;
-	int _btnX1;
-	int _btnId2;
-	int _btnX2;
-	int _btnId3;
-	int _btnX3;
-	Common::Rect _btnUpPos;
-	Common::Rect _btnDownPos;
 	Common::Array<Common::Rect> _bubbles;
 public:
 	BubbleBox(AccessEngine *vm, Access::BoxType type, int x, int y, int w, int h, int val1, int val2, int val3, int val4, const char *title);
@@ -99,7 +113,8 @@ public:
 	 */
 	void drawBubble(int index);
 
-	void doBox(int item, int box);
+	void doBox_v2(int item, int box);
+	void doBox_v3(int item, int box);
 
 	int doBox_v1(int item, int box, int &btnSelected);
 	void getList(const char *const data[], const byte *flags);

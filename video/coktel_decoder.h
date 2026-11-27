@@ -25,12 +25,9 @@
  *
  */
 
-// Currently, only GOB and SCI32 games play IMDs and VMDs, so skip compiling if GOB and SCI32 is disabled.
-#if !(defined(ENABLE_GOB) || defined(ENABLE_SCI32) || defined(DYNAMIC_MODULES))
+#include "common/scummsys.h"
 
-// Do not compile the CoktelDecoder code
-
-#else
+#ifdef USE_COKTEL_DECODER
 
 #ifndef VIDEO_COKTELDECODER_H
 #define VIDEO_COKTELDECODER_H
@@ -93,6 +90,11 @@ public:
 
 	virtual bool seek(int32 frame, int whence = SEEK_SET, bool restart = false) = 0;
 
+	/**
+	 * "Safe" seek: ensure the image is complete by re-decoding from the previous full frame,
+	 *  and restart the sound in sync at the wanted frame
+	 */
+	virtual bool safeSeekFromPreviousFullFrame(int32 frame, int whence = SEEK_SET);
 	/** Draw directly onto the specified video memory. */
 	void setSurfaceMemory(void *mem, uint16 width, uint16 height, uint8 bpp);
 	/** Reset the video memory. */
@@ -104,8 +106,6 @@ public:
 	virtual void setXY(uint16 x, uint16 y);
 	/** Draw the video at the default position. */
 	void setXY();
-
-	void setDouble(bool isDouble); // double the size of the video, to accommodate higher resolutions
 
 	/** Override the video's frame rate. */
 	void setFrameRate(Common::Rational frameRate);
@@ -122,6 +122,7 @@ public:
 
 	bool hasPalette() const;
 	virtual bool hasVideo() const;
+	virtual bool hasVideoData() const;
 
 	bool hasSound()       const;
 	bool isSoundEnabled() const;
@@ -150,6 +151,12 @@ public:
 
 	/** Is the video paletted or true color? */
 	virtual bool isPaletted() const;
+
+	/**
+	 * Load a table of key frames (".KEY" files found alongside some VMDs),
+	 * used for safe seeking.
+	 */
+	virtual bool loadKeyFrames(Common::SeekableReadStream *stream);
 
 	virtual uint32 getVideoBufferSize() const = 0;
 
@@ -245,8 +252,6 @@ protected:
 	Graphics::Palette _palette;
 	bool _paletteDirty;
 
-	bool _isDouble;
-
 	bool    _ownSurface;
 	Graphics::Surface _surface;
 
@@ -275,11 +280,9 @@ protected:
 
 	// Block rendering
 	void renderBlockWhole       (Graphics::Surface &dstSurf, const byte *src, Common::Rect &rect);
-	void renderBlockWholeDouble (Graphics::Surface &dstSurf, const byte *src, Common::Rect &rect);
 	void renderBlockWhole4X     (Graphics::Surface &dstSurf, const byte *src, Common::Rect &rect);
 	void renderBlockWhole2Y     (Graphics::Surface &dstSurf, const byte *src, Common::Rect &rect);
 	void renderBlockSparse      (Graphics::Surface &dstSurf, const byte *src, Common::Rect &rect);
-	void renderBlockSparseDouble(Graphics::Surface &dstSurf, const byte *src, Common::Rect &rect);
 	void renderBlockSparse2Y    (Graphics::Surface &dstSurf, const byte *src, Common::Rect &rect);
 	void renderBlockRLE         (Graphics::Surface &dstSurf, const byte *src, Common::Rect &rect);
 
@@ -297,22 +300,22 @@ public:
 			Audio::Mixer::SoundType soundType = Audio::Mixer::kPlainSoundType);
 	~PreIMDDecoder();
 
-	bool reloadStream(Common::SeekableReadStream *stream);
+	bool reloadStream(Common::SeekableReadStream *stream) override;
 
-	bool seek(int32 frame, int whence = SEEK_SET, bool restart = false);
+	bool seek(int32 frame, int whence = SEEK_SET, bool restart = false) override;
 
-	bool loadStream(Common::SeekableReadStream *stream);
+	bool loadStream(Common::SeekableReadStream *stream) override;
 	void close();
 
-	bool isVideoLoaded() const;
+	bool isVideoLoaded() const override;
 
-	const Graphics::Surface *decodeNextFrame();
+	const Graphics::Surface *decodeNextFrame() override;
 
-	uint32 getFlags() const;
-	uint16 getSoundFlags() const;
-	uint32 getVideoBufferSize() const;
+	uint32 getFlags() const override;
+	uint16 getSoundFlags() const override;
+	uint32 getVideoBufferSize() const override;
 
-	Graphics::PixelFormat getPixelFormat() const;
+	Graphics::PixelFormat getPixelFormat() const override;
 
 private:
 	Common::SeekableReadStream *_stream;
@@ -331,24 +334,24 @@ public:
 	IMDDecoder(Audio::Mixer *mixer, Audio::Mixer::SoundType soundType = Audio::Mixer::kPlainSoundType);
 	~IMDDecoder();
 
-	bool reloadStream(Common::SeekableReadStream *stream);
+	bool reloadStream(Common::SeekableReadStream *stream) override;
 
-	bool seek(int32 frame, int whence = SEEK_SET, bool restart = false);
+	bool seek(int32 frame, int whence = SEEK_SET, bool restart = false) override;
 
-	void setXY(uint16 x, uint16 y);
+	void setXY(uint16 x, uint16 y) override;
 
-	bool loadStream(Common::SeekableReadStream *stream);
+	bool loadStream(Common::SeekableReadStream *stream) override;
 	void close();
 
-	bool isVideoLoaded() const;
+	bool isVideoLoaded() const override;
 
-	const Graphics::Surface *decodeNextFrame();
+	const Graphics::Surface *decodeNextFrame() override;
 
-	uint32 getFlags() const;
-	uint16 getSoundFlags() const;
-	uint32 getVideoBufferSize() const;
+	uint32 getFlags() const override;
+	uint16 getSoundFlags() const override;
+	uint32 getVideoBufferSize() const override;
 
-	Graphics::PixelFormat getPixelFormat() const;
+	Graphics::PixelFormat getPixelFormat() const override;
 
 private:
 	enum Command {
@@ -427,37 +430,41 @@ public:
 	VMDDecoder(Audio::Mixer *mixer, Audio::Mixer::SoundType soundType = Audio::Mixer::kPlainSoundType);
 	~VMDDecoder();
 
-	bool reloadStream(Common::SeekableReadStream *stream);
+	bool reloadStream(Common::SeekableReadStream *stream) override;
 
-	bool seek(int32 frame, int whence = SEEK_SET, bool restart = false);
+	bool seek(int32 frame, int whence = SEEK_SET, bool restart = false) override;
+	bool safeSeekFromPreviousFullFrame(int32 frame, int whence = SEEK_SET) override;
 
-	void setXY(uint16 x, uint16 y);
+	void setXY(uint16 x, uint16 y) override;
 
-	void colorModeChanged();
+	void colorModeChanged() override;
 
-	bool getFrameCoords(int16 frame, int16 &x, int16 &y, int16 &width, int16 &height);
+	bool getFrameCoords(int16 frame, int16 &x, int16 &y, int16 &width, int16 &height) override;
 
-	bool hasEmbeddedFiles() const;
-	bool hasEmbeddedFile(const Common::String &fileName) const;
-	Common::SeekableReadStream *getEmbeddedFile(const Common::String &fileName) const;
+	bool hasEmbeddedFiles() const override;
+	bool hasEmbeddedFile(const Common::String &fileName) const override;
+	Common::SeekableReadStream *getEmbeddedFile(const Common::String &fileName) const override;
 
-	int32 getSubtitleIndex() const;
+	int32 getSubtitleIndex() const override;
 
-	bool hasVideo() const;
-	bool isPaletted() const;
+	bool hasVideo() const override;
+	bool hasVideoData() const override;
+	bool isPaletted() const override;
 
-	bool loadStream(Common::SeekableReadStream *stream);
+	bool loadKeyFrames(Common::SeekableReadStream *stream) override;
+
+	bool loadStream(Common::SeekableReadStream *stream) override;
 	void close();
 
-	bool isVideoLoaded() const;
+	bool isVideoLoaded() const override;
 
-	const Graphics::Surface *decodeNextFrame();
+	const Graphics::Surface *decodeNextFrame() override;
 
-	uint32 getFlags() const;
-	uint16 getSoundFlags() const;
-	uint32 getVideoBufferSize() const;
+	uint32 getFlags() const override;
+	uint16 getSoundFlags() const override;
+	uint32 getVideoBufferSize() const override;
 
-	Graphics::PixelFormat getPixelFormat() const;
+	Graphics::PixelFormat getPixelFormat() const override;
 
 protected:
 	void setAutoStartSound(bool autoStartSound);
@@ -548,6 +555,7 @@ private:
 
 	// Video properties
 	bool   _hasVideo;
+	bool   _hasVideoData; ///< True if at least a frame contains a "video" part (even with dimensions 0x0)
 	uint32 _videoCodec;
 	byte   _blitMode;
 	byte   _bytesPerPixel;
@@ -567,6 +575,13 @@ private:
 
 	bool _isPaletted;
 
+	// Key frames
+	Common::SeekableReadStream *_externalKeyFrameStream;
+	Common::Array<uint32> _externalKeyFrameOffsets; ///< Offset of the key frame of each frame (0: no key frame).
+	Common::Array<uint32> _externalKeyFrameSizes;
+	int32 _externalKeyFrameToRender; ///< When reaching this frame, render the external key frame instead of the VMD one
+	Common::Rect _safeSeekDirtyRect; ///< Area changed by the frames decoded while safe seeking.
+
 	// Loading helper functions
 	bool assessVideoProperties();
 	bool assessAudioProperties();
@@ -576,6 +591,14 @@ private:
 
 	// Frame decoding
 	void processFrame();
+
+	bool isFullFrame(int32 frame) const;
+	int32 findPreviousFullFrame(int32 frame) const;
+	VMDDecoder::Part *findPartOfFrame(int32 frame, PartType type, uint32 &offset);
+
+	// External key frames
+	bool hasExternalKeyFrame(int32 frame) const;
+	bool renderExternalKeyFrame(int32 frame);
 
 	// Video
 	bool renderFrame(Common::Rect &rect);
@@ -587,7 +610,8 @@ private:
 	// Sound
 	void emptySoundSlice  (uint32 size);
 	void filledSoundSlice (uint32 size);
-	void filledSoundSlices(uint32 size, uint32 mask);
+	void filledSoundSlices(uint32 size, uint32 mask, uint8 firstSlice = 0);
+	void restartSoundAt(int32 nextFrame);
 	void createAudioStream();
 
 	uint8 evaluateMask(uint32 mask, bool *fillInfo, uint8 &max);
@@ -609,8 +633,8 @@ public:
 	AdvancedVMDDecoder(Audio::Mixer::SoundType soundType = Audio::Mixer::kPlainSoundType);
 	~AdvancedVMDDecoder();
 
-	bool loadStream(Common::SeekableReadStream *stream);
-	void close();
+	bool loadStream(Common::SeekableReadStream *stream) override;
+	void close() override;
 
 	void setSurfaceMemory(void *mem, uint16 width, uint16 height, uint8 bpp);
 
@@ -619,17 +643,17 @@ private:
 	public:
 		VMDVideoTrack(VMDDecoder *decoder);
 
-		uint16 getWidth() const;
-		uint16 getHeight() const;
-		Graphics::PixelFormat getPixelFormat() const;
-		int getCurFrame() const;
-		int getFrameCount() const;
-		const Graphics::Surface *decodeNextFrame();
-		const byte *getPalette() const;
-		bool hasDirtyPalette() const;
+		uint16 getWidth() const override;
+		uint16 getHeight() const override;
+		Graphics::PixelFormat getPixelFormat() const override;
+		int getCurFrame() const override;
+		int getFrameCount() const override;
+		const Graphics::Surface *decodeNextFrame() override;
+		const byte *getPalette() const override;
+		bool hasDirtyPalette() const override;
 
 	protected:
-		Common::Rational getFrameRate() const;
+		Common::Rational getFrameRate() const override;
 
 	private:
 		VMDDecoder *_decoder;
@@ -640,7 +664,7 @@ private:
 		VMDAudioTrack(VMDDecoder *decoder);
 
 	protected:
-		virtual Audio::AudioStream *getAudioStream() const;
+		Audio::AudioStream *getAudioStream() const override;
 
 	private:
 		VMDDecoder *_decoder;
@@ -655,4 +679,4 @@ private:
 
 #endif // VIDEO_COKTELDECODER_H
 
-#endif // Engine and dynamic plugins guard
+#endif // USE_COKTEL_DECODER

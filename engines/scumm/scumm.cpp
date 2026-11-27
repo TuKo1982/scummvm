@@ -50,8 +50,15 @@
 #include "scumm/imuse/imuse.h"
 #include "scumm/imuse_digi/dimuse_engine.h"
 #include "scumm/smush/smush_player.h"
+#include "scumm/smush/rebel/smush_player_ra1.h"
+#include "scumm/smush/rebel/smush_player_ra2.h"
 #include "scumm/players/player_towns.h"
 #include "scumm/insane/insane.h"
+#include "scumm/insane/rebel2/rebel.h"
+#ifdef ENABLE_REBEL2_PSX
+#include "scumm/insane/rebel2/psx/psx.h"
+#endif
+#include "scumm/insane/rebel1/rebel.h"
 #include "scumm/he/animation_he.h"
 #include "scumm/he/font_he.h"
 #include "scumm/he/intern_he.h"
@@ -141,6 +148,10 @@ ScummEngine::ScummEngine(OSystem *syst, const DetectorResult &dr)
 			_gdi = new GdiPCEngine(this);
 		else if (_game.heversion > 0)
 			_gdi = new GdiHE16bit(this);
+#ifdef ENABLE_REBEL2_PSX
+		else if (_game.id == GID_REBEL2 && _game.platform == Common::kPlatformPSX)
+			_gdi = new Gdi(this);
+#endif
 	} else
 #endif
 	if (_game.heversion > 0) {
@@ -196,6 +207,15 @@ ScummEngine::ScummEngine(OSystem *syst, const DetectorResult &dr)
 			_isAmigaPALSystem = ConfMan.getBool("amiga_pal_system");
 		}
 	}
+
+#ifdef USE_SID_AUDIO
+	if (_game.platform == Common::kPlatformC64) {
+		ConfMan.registerDefault("c64_sid_type", "ntsc");
+		if (ConfMan.hasKey("c64_sid_type", _targetName)) {
+			_isC64PALSystem = SID::Config::parseSidType(ConfMan.get("c64_sid_type")) == SID::Config::kSidPAL;
+		}
+	}
+#endif
 
 	if (_game.platform == Common::kPlatformMacintosh) {
 		ConfMan.registerDefault("mac_graphics_smoothing", true);
@@ -397,6 +417,14 @@ ScummEngine::ScummEngine(OSystem *syst, const DetectorResult &dr)
 		// #15666, #11290, and <https://forums.scummvm.org/viewtopic.php?p=97395#p97395>).
 		if (_game.id == GID_LOOM || !ConfMan.getBool("trim_fmtowns_to_200_pixels"))
 			_screenHeight = 240;
+#ifdef ENABLE_REBEL2_PSX
+	} else if (_game.id == GID_REBEL2 && _game.platform == Common::kPlatformPSX) {
+		_screenHeight = 240;
+#endif
+	} else if (_game.id == GID_REBEL2 &&
+			Common::String(_game.guioptions).contains(GAMEOPTION_REBEL2_HIRES) && ConfMan.getBool("rebel2_hires")) {
+		_screenWidth = 640;
+		_screenHeight = 400;
 	} else if (_game.version == 8 || _game.heversion >= 71) {
 		// COMI uses 640x480. Likewise starting from version 7.1, HE games use
 		// 640x480, too.
@@ -528,6 +556,9 @@ ScummEngine::~ScummEngine() {
 	}
 
 	delete _macGui;
+
+	for (auto &it : _scriptOverrides)
+		delete it._value;
 
 #ifndef DISABLE_TOWNS_DUAL_LAYER_MODE
 	delete _townsScreen;
@@ -952,6 +983,9 @@ ScummEngine_v7::~ScummEngine_v7() {
 	}
 
 	delete _insane;
+#ifdef ENABLE_REBEL2_PSX
+	delete _rebel2PSX;
+#endif
 	delete _textV7;
 	delete[] _guiStringTransBuff;
 
@@ -1043,6 +1077,11 @@ Common::Error ScummEngine::init() {
 		// This is for Full Throttle & The Dig
 		SearchMan.addSubDirectoryMatching(gameDataDir, "video");
 		SearchMan.addSubDirectoryMatching(gameDataDir, "data");
+	}
+
+	if (_game.id == GID_REBEL1 && _game.platform == Common::kPlatformMacintosh) {
+		SearchMan.addSubDirectoryMatching(gameDataDir, "REBEL", 0, 2);
+		SearchMan.addSubDirectoryMatching(gameDataDir, "REBELMAC", 0, 2);
 	}
 #endif
 
@@ -1157,6 +1196,11 @@ Common::Error ScummEngine::init() {
 
 			_filenamePattern.pattern = "%.2d.LFL";
 			_filenamePattern.genMethod = kGenRoomNum;
+		} else if (_game.id == GID_REBEL1 || _game.id == GID_REBEL2) {
+			_fileHandle = new ScummFile(this);
+			// RA2 must disable the SCUMM GUI before Mac screen initialization.
+			if (_game.id == GID_REBEL2)
+				_useOriginalGUI = false;
 		} else if (_game.platform == Common::kPlatformMacintosh) {
 			// The mac versions of Indy4, Sam&Max, DOTT, FT and The Dig used a
 			// special meta (container) file format to store the actual SCUMM data
@@ -1250,7 +1294,7 @@ Common::Error ScummEngine::init() {
 		Common::MacResManager resource;
 
 		// Indy3 and LOOM *must* use the _macScreen
-		if (isUsingOriginalGUI() || _game.version == 3) {
+		if (_game.id != GID_REBEL1 && (isUsingOriginalGUI() || _game.version == 3)) {
 			_macScreen = new Graphics::Surface();
 			_macScreen->create(640, _useMacScreenCorrectHeight ? 480 : 400, Graphics::PixelFormat::createFormatCLUT8());
 		}
@@ -1503,6 +1547,11 @@ Common::Error ScummEngine::init() {
 	_outputPixelFormat = _system->getScreenFormat();
 
 	setupScumm(macResourceFile);
+
+	if (_game.id == GID_REBEL1 || _game.id == GID_REBEL2) {
+		_setupIsComplete = true;
+		return Common::kNoError;
+	}
 
 	readIndexFile();
 
@@ -1778,6 +1827,81 @@ void ScummEngine::setupScumm(const Common::Path &macResourceFile) {
 
 #ifdef ENABLE_SCUMM_7_8
 void ScummEngine_v7::setupScumm(const Common::Path &macResourceFile) {
+	if (_game.id == GID_REBEL1) {
+		_res->allocResTypeData(rtBuffer, 0, 10, kDynamicResTypeMode);
+		initScreens(0, 200);
+
+		_numVariables = 256;
+		_scummVars = (int32 *)calloc(_numVariables, sizeof(int32));
+
+		_numArray = 50;
+		_res->allocResTypeData(rtString, 0, _numArray, kDynamicResTypeMode);
+		_res->allocResTypeData(rtSound, 0, 200, kDynamicResTypeMode);
+		_res->allocResTypeData(rtCostume, 0, 200, kDynamicResTypeMode);
+		_res->allocResTypeData(rtRoom, 0, 20, kDynamicResTypeMode);
+
+		defineArray(0, kIntArray, 0, 1000);
+		_numActors = 0;
+
+		setupScummVars();
+
+		_useOriginalGUI = false;
+
+		_sound = new Sound(this, _mixer, false);
+		_musicEngine = _imuseDigital = nullptr;
+		_res->allocResTypeData(rtBuffer, 0, 10, kDynamicResTypeMode);
+		initScreens(0, 200);
+
+		_insane = new InsaneRebel1(this);
+		_splayer = new SmushPlayerRebel1(this, nullptr, _insane);
+
+		_macGui = nullptr;
+		_charset = new CharsetRendererV7(this);
+
+		initBanners();
+		return;
+	}
+
+	if (_game.id == GID_REBEL2) {
+#ifdef ENABLE_REBEL2_PSX
+		if (_game.platform == Common::kPlatformPSX) {
+			_useOriginalGUI = false;
+			_musicEngine = _imuseDigital = nullptr;
+			_rebel2PSX = new Rebel2PSX(this);
+			return;
+		}
+#endif
+
+		_res->allocResTypeData(rtBuffer, 0, 10, kDynamicResTypeMode);
+		initScreens(0, _screenHeight);
+
+		_numVariables = 256;
+		_scummVars = (int32 *)calloc(_numVariables, sizeof(int32));
+
+		_numArray = 50;
+		_res->allocResTypeData(rtString, 0, _numArray, kDynamicResTypeMode);
+		_res->allocResTypeData(rtSound, 0, 200, kDynamicResTypeMode);
+		_res->allocResTypeData(rtCostume, 0, 200, kDynamicResTypeMode);
+		_res->allocResTypeData(rtRoom, 0, 20, kDynamicResTypeMode);
+
+		defineArray(0, kIntArray, 0, 1000);
+		_numActors = 0;
+
+		setupScummVars();
+
+		_sound = new Sound(this, _mixer, false);
+		// Rebel Assault 2 doesn't use iMUSE for audio.
+		_musicEngine = _imuseDigital = nullptr;
+		_insane = new InsaneRebel2(this);
+		_splayer = new SmushPlayerRebel2(this, nullptr, _insane);
+
+		// Initialize cursor
+		_macGui = nullptr; // Ensure this is null as we don't want MacGui behavior
+		_charset = new CharsetRendererV7(this); // Just in case
+
+		initBanners();
+		return;
+	}
 
 	// The object line toggle is always synchronized from the main game to
 	// our internal Game Options; at startup we do the opposite, since an user
@@ -2578,6 +2702,10 @@ void ScummEngine_v7::syncSoundSettings() {
 
 	if (!isUsingOriginalGUI()) {
 		ScummEngine::syncSoundSettings();
+		if (_splayer) {
+			_splayer->setChanFlag(0, true);
+			_splayer->setChanFlag(2, true);
+		}
 		return;
 	}
 
@@ -2610,6 +2738,14 @@ void ScummEngine_v7::syncSoundSettings() {
 		_imuseDigital->diMUSESetMusicGroupVol(ConfMan.getInt("music_volume") / 2);
 		_imuseDigital->diMUSESetVoiceGroupVol(ConfMan.getInt("speech_volume") / 2);
 		_imuseDigital->diMUSESetSFXGroupVol(ConfMan.getInt("sfx_volume") / 2);
+	} else if (_game.id == GID_REBEL1) {
+		const int musicVolume = ConfMan.getInt("music_volume");
+		const int sfxVolume = ConfMan.getInt("sfx_volume");
+		const int speechVolume = ConfMan.getInt("speech_volume");
+
+		_mixer->setVolumeForSoundType(Audio::Mixer::kMusicSoundType, musicVolume);
+		_mixer->setVolumeForSoundType(Audio::Mixer::kSFXSoundType, sfxVolume);
+		_mixer->setVolumeForSoundType(Audio::Mixer::kSpeechSoundType, speechVolume);
 	}
 }
 #endif
@@ -2628,6 +2764,26 @@ int ScummEngine::getTalkSpeed() {
 #pragma mark -
 
 Common::Error ScummEngine::go() {
+#ifdef ENABLE_SCUMM_7_8
+	if (_game.id == GID_REBEL1) {
+		ScummEngine_v7 *vm7 = (ScummEngine_v7 *)this;
+		InsaneRebel1 *rebel = (InsaneRebel1 *)vm7->getInsane();
+		rebel->runGame();
+		return Common::kNoError;
+	}
+
+	if (_game.id == GID_REBEL2) {
+		ScummEngine_v7 *vm7 = (ScummEngine_v7 *)this;
+#ifdef ENABLE_REBEL2_PSX
+		if (_game.platform == Common::kPlatformPSX)
+			return vm7->getRebel2PSX()->runGame();
+#endif
+		InsaneRebel2 *rebel = (InsaneRebel2 *)vm7->getInsane();
+		rebel->runGame();
+		return Common::kNoError;
+	}
+#endif
+
 	setTotalPlayTime();
 
 	_lastWaitTime = _system->getMillis();
@@ -2681,8 +2837,8 @@ Common::Error ScummEngine::go() {
 		filenames = saveFileMan->listSavefiles(_targetName + "-chase???.???");
 
 		for (Common::StringArray::const_iterator file = filenames.begin(); file != filenames.end(); ++file) {
-			Common::String from = (*file).c_str();
-			Common::String to = (*file).c_str();
+			Common::String from = file->c_str();
+			Common::String to = file->c_str();
 			to.insertString("000-", from.size() - 12);
 			saveFileMan->renameSavefile(from, to);
 		}
@@ -2690,7 +2846,7 @@ Common::Error ScummEngine::go() {
 #endif // ENABLE_HE
 
 #ifdef USE_IMGUI
-	if (debugChannelSet(-1, DEBUG_IMGUI)) {
+	if (debugChannelSet(-1, kDebugImGui)) {
 		ImGuiCallbacks callbacks;
 		callbacks.init = Editor::onImGuiInit;
 		callbacks.render = Editor::onImGuiRender;
@@ -2908,6 +3064,8 @@ void ScummEngine::setTimerAndShakeFrequency() {
 			}
 		} else if (_game.platform == Common::kPlatformAmiga && _game.id != GID_MONKEY_VGA) {
 			_shakeTimerRate = _timerFrequency = _isAmigaPALSystem ? AMIGA_PAL_VBLANK_RATE : AMIGA_NTSC_VBLANK_RATE;
+		} else if (_game.platform == Common::kPlatformC64) {
+			_shakeTimerRate = _timerFrequency = _isC64PALSystem ? C64_PAL_VBLANK_RATE : C64_NTSC_VBLANK_RATE;
 		}
 	} else {
 		if (_game.heversion < 70 && _game.platform == Common::kPlatformDOS) {
@@ -3192,6 +3350,7 @@ load_game:
 			playActorSounds();
 	}
 
+	drawHotspots();
 	scummLoop_handleSound();
 
 	camera._last = camera._cur;
@@ -3234,9 +3393,9 @@ void ScummEngine::scummLoop_updateScummVars() {
 	// MI2 NI DOS Demo, start playback if demo.rec was loaded succesfully.
 	if ((_game.id == GID_MONKEY2) && (_game.features & GF_DEMO) && (_game.platform == Common::kPlatformDOS) && !ConfMan.getBool("disable_mi2_ni_demo")) {
 		_playback.mi2DemoArmPlaybackByRoom(this);
-		if (_playback._active)
-			_playback.playbackPump(this);
 	}
+	if (_playback._active)
+		_playback.playbackPump(this);
 	if (_game.version == 7) {
 		VAR(VAR_CAMERA_POS_X) = camera._cur.x;
 		VAR(VAR_CAMERA_POS_Y) = camera._cur.y;
@@ -4044,6 +4203,9 @@ void ScummEngine_v7::scummLoop_handleSound() {
 		_imuseDigital->flushTracks();
 		_imuseDigital->refreshScripts();
 	}
+
+	if (_game.id == GID_REBEL1 || _game.id == GID_REBEL2)
+		return;
 
 	_splayer->setChanFlag(0, VAR(VAR_VOICE_MODE) != 0);
 	_splayer->setChanFlag(2, VAR(VAR_VOICE_MODE) != 2);

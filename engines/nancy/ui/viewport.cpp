@@ -19,19 +19,14 @@
  *
  */
 
+#include "common/config-manager.h"
 #include "common/system.h"
 
 #include "engines/nancy/nancy.h"
 #include "engines/nancy/graphics.h"
 #include "engines/nancy/cursor.h"
 #include "engines/nancy/input.h"
-#include "engines/nancy/util.h"
-
 #include "engines/nancy/state/scene.h"
-
-#include "engines/nancy/ui/viewport.h"
-
-#include "common/config-manager.h"
 
 namespace Nancy {
 namespace UI {
@@ -44,7 +39,15 @@ void Viewport::init() {
 	auto *viewportData = GetEngineData(VIEW);
 	assert(viewportData);
 
-	moveTo(viewportData->screenPosition);
+	// The Dossier games keep a bar of the UI at the bottom of the viewport, which
+	// the backgrounds leave out: they are drawn as they are, not stretched over it
+	Common::Rect position = viewportData->screenPosition;
+	const ScriptBootData *boot = (const ScriptBootData *)g_nancy->getEngineData("ScriptBootData");
+	if (boot && boot->viewportUIHeight > 0) {
+		position.bottom -= boot->viewportUIHeight;
+	}
+
+	moveTo(position);
 
 	setEdgesSize(	bootSummary->verticalEdgesSize,
 					bootSummary->verticalEdgesSize,
@@ -55,7 +58,7 @@ void Viewport::init() {
 }
 
 void Viewport::handleInput(NancyInput &input) {
-	const Nancy::State::Scene::SceneSummary &summary = NancySceneState.getSceneSummary();
+	const State::Scene::SceneSummary &summary = NancySceneState.getSceneSummary();
 	Time systemTime = g_system->getMillis();
 	byte direction = 0;
 
@@ -184,6 +187,11 @@ void Viewport::handleInput(NancyInput &input) {
 		}
 	}
 
+	// Nancy 11+ StopPlayerScrolling/StartPlayerScrolling can disable viewport movement entirely
+	if (!NancySceneState.getPlayerScrolling()) {
+		direction = 0;
+	}
+
 	// Perform the movement
 	if (direction) {
 		Time movementDelta = NancySceneState.getMovementTimeDelta(direction & kMoveFast);
@@ -217,17 +225,23 @@ void Viewport::loadVideo(const Common::Path &filename, uint frameNr, uint vertic
 		_decoder.close();
 	}
 
-	if (!_decoder.loadFile(filename.append(".avf"))) {
-		error("Couldn't load video file %s", filename.toString().c_str());
+	// Only panorama scenes step through frames, so only they need the frame cache
+	// for fast bidirectional scrubbing; other scenes would just waste memory.
+	const bool isPanorama = panningType == kPan360 || panningType == kPanLeftRight;
+	// The background is drawn opaquely, so it can keep the screen format's precision.
+	if (!_decoder.loadFile(filename, kVideoPlaytypeAuto, isPanorama, true)) {
+		error("Couldn't load video file %s.avf or %s.bik", filename.toString().c_str(), filename.toString().c_str());
 	}
 
 	_videoFormat = format;
+	_frameAlpha = kAlphaUnchecked;
 
 	enableEdges(kUp | kDown | kLeft | kRight);
 
 	_panningType = panningType;
 
 	setFrame(frameNr);
+	_horizontalScroll = 0;
 	setVerticalScroll(verticalScroll);
 
 	if (!palette.empty()) {
@@ -240,14 +254,29 @@ void Viewport::loadVideo(const Common::Path &filename, uint frameNr, uint vertic
 }
 
 void Viewport::setFrame(uint frameNr) {
-	assert(frameNr < _decoder.getFrameCount());
+	assert(frameNr < (uint)_decoder.getFrameCount());
 
-	const Graphics::Surface *newFrame = _decoder.decodeFrame(frameNr);
-	_decoder.seek(frameNr); // Seek to take advantage of caching
+	// The player returns the frame using the format-appropriate cached path.
+	const Graphics::Surface *newFrame = _decoder.decodeNextFrame(frameNr);
 
 	// Format 1 uses quarter-size images, while format 2 uses full-size ones
 	// Videos in TVD are always upside-down
 	GraphicsManager::copyToManaged(*newFrame, _fullFrame, g_nancy->getGameType() == kGameTypeVampire, _videoFormat == kSmallVideoFormat);
+
+	// Some scene backgrounds are Bink videos carrying an alpha plane, e.g. Nancy14's
+	// PHO_WallOpn_ANIM_Last, whose whole wall opening is transparent. The original engine
+	// draws the viewport opaquely, so the alpha is never used; honoring it would punch a
+	// hole through the bottom-most layer and show the frame image behind the scene.
+	// Alpha is a property of the video file, so the first frame decides for all of them;
+	// panorama scenes decode a frame per scroll step and should not pay for the check.
+	if (_frameAlpha == kAlphaUnchecked) {
+		_frameAlpha = _fullFrame.format.aBits() && _fullFrame.rawSurface().detectAlpha() != Graphics::ALPHA_OPAQUE ?
+			kAlphaNeedsFlattening : kAlphaOpaque;
+	}
+
+	if (_frameAlpha == kAlphaNeedsFlattening) {
+		_fullFrame.surfacePtr()->setAlpha(0xFF);
+	}
 
 	_needsRedraw = true;
 	_currentFrame = frameNr;
@@ -278,10 +307,14 @@ void Viewport::setPreviousFrame() {
 }
 
 void Viewport::setVerticalScroll(uint scroll) {
-	assert((int)scroll + _drawSurface.h <= _fullFrame.h);
-
+	// A background smaller than the viewport gets stretched over it. Nancy24
+	// keeps one of the size of the earlier games, toast_BG, for the scenes
+	// that only play movies.
 	Common::Rect sourceBounds = _screenPosition;
-	sourceBounds.moveTo(0, scroll);
+	sourceBounds.moveTo(_horizontalScroll, scroll);
+	sourceBounds.clip(Common::Rect(_fullFrame.w, _fullFrame.h));
+	assert(!sourceBounds.isEmpty() && sourceBounds.top == (int)scroll);
+
 	_drawSurface.create(_fullFrame, sourceBounds);
 	_needsRedraw = true;
 
@@ -298,6 +331,11 @@ void Viewport::setVerticalScroll(uint scroll) {
 	} else {
 		disableEdges(kUp | kDown);
 	}
+}
+
+void Viewport::setHorizontalScroll(uint scroll) {
+	_horizontalScroll = MIN<uint>(scroll, _fullFrame.w > 0 ? _fullFrame.w - 1 : 0);
+	setVerticalScroll(getCurVerticalScroll());
 }
 
 void Viewport::scrollUp(uint delta) {
@@ -317,17 +355,23 @@ uint16 Viewport::getMaxScroll() const {
 }
 
 // Convert a viewport-space rectangle to screen coordinates
+// A background smaller than the viewport is stretched over it, but what goes
+// in the viewport is placed in its own pixels all the same
 Common::Rect Viewport::convertViewportToScreen(const Common::Rect &viewportRect) const {
-	Common::Rect ret = convertToScreen(viewportRect);
-	ret.translate(0, -getCurVerticalScroll());
-	ret.clip(_screenPosition);
+	Common::Rect ret = viewportRect;
+	ret.translate(_screenPosition.left, _screenPosition.top - getCurVerticalScroll());
+
+	// What goes in the viewport can be drawn over the bar of the UI the
+	// background leaves out
+	const VIEW *viewportData = GetEngineData(VIEW);
+	ret.clip(viewportData ? viewportData->screenPosition : _screenPosition);
 	return ret;
 }
 
 // Convert a screen-space coordinate to viewport coordinates
 Common::Rect Viewport::convertScreenToViewport(const Common::Rect &viewportRect) const {
-	Common::Rect ret = convertToLocal(viewportRect);
-	ret.translate(0, getCurVerticalScroll());
+	Common::Rect ret = viewportRect;
+	ret.translate(-_screenPosition.left, getCurVerticalScroll() - _screenPosition.top);
 	return ret;
 }
 

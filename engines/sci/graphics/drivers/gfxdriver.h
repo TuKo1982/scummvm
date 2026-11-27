@@ -45,7 +45,7 @@ public:
 
 	GfxDriver(uint16 screenWidth, uint16 screenHeight, int numColors) : _screenW(screenWidth), _screenH(screenHeight), _numColors(numColors), _ready(false), _pixelSize(1) {}
 	virtual ~GfxDriver() {}
-	virtual void initScreen(const Graphics::PixelFormat *srcRGBFormat = nullptr) = 0; // srcRGBFormat: expect incoming data to have the specified rgb pixel format (used for Mac hicolor videos)
+	virtual bool initScreen(const Graphics::PixelFormat *srcRGBFormat = nullptr) = 0; // srcRGBFormat: expect incoming data to have the specified rgb pixel format (used for Mac hicolor videos)
 	virtual void setPalette(const byte *colors, uint start, uint num, bool update, const PaletteMod *palMods, const byte *palModMapping) = 0;
 	virtual void copyRectToScreen(const byte *src, int srcX, int srcY, int pitch, int destX, int destY, int w, int h, const PaletteMod *palMods, const byte *palModMapping) = 0;
 	virtual void replaceCursor(const void *cursor, uint w, uint h, int hotspotX, int hotspotY, uint32 keycolor) = 0;
@@ -60,6 +60,8 @@ public:
 	virtual byte remapTextColor(byte color) const { return color; }
 	virtual void setColorMap(const byte *colorMap) {}
 	virtual Common::Point getRealCoords(Common::Point &pos) const { return pos; }
+	// Returns how many lowres rows a box for hires graphics needs to cover the given number of rows from the original layout
+	virtual uint16 getHiResBoxHeight(uint16 height) const { return height; }
 	virtual void setFlags(uint32 flags) {}
 	virtual void clearFlags(uint32 flags) {}
 	virtual bool supportsPalIntensity() const = 0;

@@ -74,6 +74,7 @@ public:
 
 	void handleMouseEntered(int button) override	{ if (_selectedItem != -1) read(_entries[_selectedItem].name); setFlags(WIDGET_HILITED); markAsDirty(); }
 	void handleMouseLeft(int button) override	{ clearFlags(WIDGET_HILITED); markAsDirty(); }
+	Common::U32String getSpokenDescription() const override;
 
 	void reflowLayout() override;
 protected:
@@ -109,7 +110,7 @@ public:
 
 	void open() override;
 	void reflowLayout() override;
-	void drawDialog(DrawLayer layerToDraw) override;
+	void drawDialog(DrawLayer layerToDraw, bool resetClipping = true) override;
 
 	void handleMouseUp(int x, int y, int button, int clickCount) override;
 	void handleMouseWheel(int x, int y, int direction) override;	// Scroll through entries with scroll wheel

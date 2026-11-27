@@ -40,8 +40,6 @@
 #include "image/codecs/indeo3.h"
 #endif
 
-#ifdef VIDEO_COKTELDECODER_H
-
 #include "audio/audiostream.h"
 #include "audio/decoders/raw.h"
 #include "audio/decoders/adpcm_intern.h"
@@ -58,7 +56,7 @@ CoktelDecoder::State::State() : flags(0), speechId(0) {
 CoktelDecoder::CoktelDecoder(Audio::Mixer *mixer, Audio::Mixer::SoundType soundType) :
 	_mixer(mixer), _soundType(soundType), _width(0), _height(0), _x(0), _y(0),
 	_defaultX(0), _defaultY(0), _features(0), _nbFramesPastEnd(0), _frameCount(0), _palette(256), _paletteDirty(false),
-	_isDouble(false), _ownSurface(true), _frameRate(12), _hasSound(false),
+	_ownSurface(true), _frameRate(12), _hasSound(false),
 	_soundEnabled(false), _soundStage(kSoundNone), _audioStream(0), _startTime(0),
 	_pauseStartTime(0), _isPaused(false) {
 
@@ -66,6 +64,11 @@ CoktelDecoder::CoktelDecoder(Audio::Mixer *mixer, Audio::Mixer::SoundType soundT
 }
 
 CoktelDecoder::~CoktelDecoder() {
+}
+
+bool CoktelDecoder::safeSeekFromPreviousFullFrame(int32 frame, int whence) {
+	// Not supported by this decoder variant: fall back to a plain seek
+	return seek(frame, whence, true);
 }
 
 bool CoktelDecoder::evaluateSeekFrame(int32 &frame, int whence) const {
@@ -160,10 +163,6 @@ void CoktelDecoder::setXY() {
 	setXY(_defaultX, _defaultY);
 }
 
-void CoktelDecoder::setDouble(bool isDouble) {
-	_isDouble = isDouble;
-}
-
 void CoktelDecoder::setFrameRate(Common::Rational frameRate) {
 	_frameRate = frameRate;
 }
@@ -186,6 +185,10 @@ bool CoktelDecoder::hasPalette() const {
 
 bool CoktelDecoder::hasVideo() const {
 	return true;
+}
+
+bool CoktelDecoder::hasVideoData() const {
+	return hasVideo();
 }
 
 bool CoktelDecoder::hasSound() const {
@@ -264,6 +267,12 @@ int32 CoktelDecoder::getSubtitleIndex() const {
 
 bool CoktelDecoder::isPaletted() const {
 	return true;
+}
+
+bool CoktelDecoder::loadKeyFrames(Common::SeekableReadStream *stream) {
+	warning("CoktelDecoder::loadKeyFrames(): This decoder variant does not support key frames");
+	delete stream;
+	return false;
 }
 
 int CoktelDecoder::getCurFrame() const {
@@ -491,29 +500,6 @@ void CoktelDecoder::renderBlockWhole(Graphics::Surface &dstSurf, const byte *src
 	}
 }
 
-void CoktelDecoder::renderBlockWholeDouble(Graphics::Surface &dstSurf, const byte *src, Common::Rect &rect) {
-	Common::Rect srcRect = rect;
-
-	rect.clip(dstSurf.w / 2, dstSurf.h / 2);
-
-	byte *dst = (byte *)dstSurf.getBasePtr(2 * rect.left, 2 * rect.top);
-	byte bpp = dstSurf.format.bytesPerPixel;
-	for (int i = 0; i < rect.height(); i++) {
-		// Each pixel on the source row is written twice to the destination row
-		for (int j = 0; j < rect.width(); j++) {
-			memcpy(dst + 2 * j * bpp, src + j * bpp, bpp);
-			memcpy(dst + (2 * j + 1) * bpp, src + j * bpp, bpp);
-		}
-		dst += dstSurf.pitch;
-
-		// Then, the whole row is written again to the destination
-		memcpy(dst, dst - dstSurf.pitch, 2 * rect.width() * bpp);
-		dst += dstSurf.pitch;
-
-		src += srcRect.width() * bpp;
-	}
-}
-
 // A quarter-wide whole, completely filled block
 void CoktelDecoder::renderBlockWhole4X(Graphics::Surface &dstSurf, const byte *src, Common::Rect &rect) {
 	Common::Rect srcRect = rect;
@@ -595,48 +581,6 @@ void CoktelDecoder::renderBlockSparse(Graphics::Surface &dstSurf, const byte *sr
 		dst += dstSurf.pitch;
 	}
 }
-
-void CoktelDecoder::renderBlockSparseDouble(Graphics::Surface &dstSurf, const byte *src, Common::Rect &rect) {
-	Common::Rect srcRect = rect;
-
-	rect.clip(dstSurf.w / 2, dstSurf.h / 2);
-
-	byte *dst = (byte *)dstSurf.getBasePtr(2 * rect.left, 2 * rect.top);
-	for (int i = 0; i < rect.height(); i++) {
-		byte *dstRow = dst;
-		int16 pixWritten = 0;
-
-		// Each pixel on the source row is written twice to the destination row
-		while (pixWritten < srcRect.width()) {
-			int16 pixCount = *src++;
-
-			if (pixCount & 0x80) { // Data
-				int16 copyCount;
-
-				pixCount = MIN<int16>((pixCount & 0x7F) + 1, srcRect.width() - pixWritten);
-				copyCount = CLIP<int16>(rect.width() - pixWritten, 0, pixCount);
-
-				for (int j = 0; j < copyCount; j++) {
-					dstRow[2 * j] = src[j];
-					dstRow[2 * j + 1] = src[j];
-				}
-
-				pixWritten += pixCount;
-				dstRow += 2 * pixCount;
-				src += pixCount;
-			} else { // "Hole"
-				pixWritten += pixCount + 1;
-				dstRow += 2 * (pixCount + 1); // The hole size is doubled in the destination
-			}
-		}
-
-		dst += dstSurf.pitch;
-		// Then, the whole row is written again to the destination
-		memcpy(dst, dst - dstSurf.pitch, 2 * rect.width());
-		dst += dstSurf.pitch;
-	}
-}
-
 
 // A half-high sparse block
 void CoktelDecoder::renderBlockSparse2Y(Graphics::Surface &dstSurf, const byte *src, Common::Rect &rect) {
@@ -1581,15 +1525,9 @@ bool IMDDecoder::renderFrame(Common::Rect &rect) {
 
 	// Evaluate the block type
 	if (type == 0x01) {
-		if (_isDouble)
-			renderBlockSparseDouble(_surface, dataPtr, rect);
-		else
-			renderBlockSparse(_surface, dataPtr, rect);
+		renderBlockSparse(_surface, dataPtr, rect);
 	} else if (type == 0x02) {
-		if (_isDouble)
-			renderBlockWholeDouble(_surface, dataPtr, rect);
-		else
-			renderBlockWhole(_surface, dataPtr, rect);
+		renderBlockWhole(_surface, dataPtr, rect);
 	} else if (type == 0x42)
 		renderBlockWhole4X (_surface, dataPtr, rect);
 	else if ((type & 0x0F) == 0x02)
@@ -1692,10 +1630,10 @@ public:
 		delete _stream;
 	}
 
-	int readBuffer(int16 *buffer, const int numSamples);
-	bool isStereo() const { return _channels == 2; }
-	int getRate() const { return _rate; }
-	bool endOfData() const { return _stream->pos() >= _stream->size() || _stream->eos() || _stream->err(); }
+	int readBuffer(int16 *buffer, const int numSamples) override;
+	bool isStereo() const override { return _channels == 2; }
+	int getRate() const override { return _rate; }
+	bool endOfData() const override { return _stream->pos() >= _stream->size() || _stream->eos() || _stream->err(); }
 
 private:
 	Common::SeekableReadStream *_stream;
@@ -1799,9 +1737,10 @@ VMDDecoder::VMDDecoder(Audio::Mixer *mixer, Audio::Mixer::SoundType soundType) :
 	_soundFlags(0), _soundFreq(0), _soundSliceSize(0), _soundSlicesCount(0),
 	_soundBytesPerSample(0), _soundStereo(0), _soundHeaderSize(0), _soundDataSize(0),
 	_soundLastFilledFrame(0), _audioFormat(kAudioFormat8bitRaw),
-	_hasVideo(false), _videoCodec(0), _blitMode(0), _bytesPerPixel(0),
+	_hasVideo(false), _hasVideoData(false), _videoCodec(0), _blitMode(0), _bytesPerPixel(0),
 	_firstFramePos(0), _videoBufferSize(0), _externalCodec(false), _codec(0),
-	_subtitle(-1), _isPaletted(true), _autoStartSound(true), _oldStereoBuffer(nullptr) {
+	_subtitle(-1), _isPaletted(true), _autoStartSound(true), _oldStereoBuffer(nullptr),
+	_externalKeyFrameStream(nullptr), _externalKeyFrameToRender(-1) {
 
 	_videoBuffer   [0] = 0;
 	_videoBuffer   [1] = 0;
@@ -1842,6 +1781,9 @@ bool VMDDecoder::seek(int32 frame, int whence, bool restart) {
 	if (_hasSound && (frame == -1) &&
 			((_soundStage == kSoundNone) || (_soundStage == kSoundFinished))) {
 
+		if (_soundStage == kSoundFinished)
+			_mixer->stopHandle(_audioHandle);
+
 		delete _audioStream;
 
 		_soundStage  = kSoundLoaded;
@@ -1864,7 +1806,9 @@ bool VMDDecoder::seek(int32 frame, int whence, bool restart) {
 	}
 
 	// Seek
-	_stream->seek(_frames[frame + 1].offset);
+	_externalKeyFrameToRender = -1;
+	if ((uint32)(frame + 1) < _frameCount)
+		_stream->seek(_frames[frame + 1].offset);
 	_curFrame = frame;
 	_nbFramesPastEnd = 0;
 	_startTime = g_system->getMillis() - ((frame + 2) * getStaticTimeToNextFrame());
@@ -2189,6 +2133,7 @@ bool VMDDecoder::readFrameTable(int &numFiles) {
 		_frames[i].offset = _stream->readUint32LE();
 	}
 
+	_hasVideoData = false;
 	_soundLastFilledFrame = 0;
 	for (uint16 i = 0; i < _frameCount; i++) {
 		bool separator = false;
@@ -2198,6 +2143,9 @@ bool VMDDecoder::readFrameTable(int &numFiles) {
 			_frames[i].parts[j].type    = (PartType) _stream->readByte();
 			_frames[i].parts[j].field_1 = _stream->readByte();
 			_frames[i].parts[j].size    = _stream->readUint32LE();
+
+			if (_frames[i].parts[j].type == kPartTypeVideo)
+				_hasVideoData = true;
 
 			if (_frames[i].parts[j].type == kPartTypeAudio) {
 
@@ -2293,6 +2241,12 @@ void VMDDecoder::close() {
 
 	_files.clear();
 
+	delete _externalKeyFrameStream;
+	_externalKeyFrameStream = nullptr;
+	_externalKeyFrameOffsets.clear();
+	_externalKeyFrameSizes.clear();
+	_externalKeyFrameToRender = -1;
+	_safeSeekDirtyRect = Common::Rect();
 
 	_stream = 0;
 
@@ -2316,6 +2270,7 @@ void VMDDecoder::close() {
 	_oldStereoBuffer      = nullptr;
 
 	_hasVideo      = false;
+	_hasVideoData  = false;
 	_videoCodec    = 0;
 	_blitMode      = 0;
 	_bytesPerPixel = 0;
@@ -2361,9 +2316,21 @@ void VMDDecoder::processFrame() {
 
 	_dirtyRects.clear();
 
+	// Area changed by the frames silently decoded while safe seeking
+	if (!_safeSeekDirtyRect.isEmpty()) {
+		_dirtyRects.push_back(_safeSeekDirtyRect);
+		_safeSeekDirtyRect = Common::Rect();
+	}
+
 	_subtitle     = -1;
 
 	bool startSound = false;
+
+	bool externalKeyFrameUsed = false;
+	if (_externalKeyFrameToRender == _curFrame) {
+		externalKeyFrameUsed = renderExternalKeyFrame(_externalKeyFrameToRender);
+		_externalKeyFrameToRender = -1;
+	}
 
 	_stream->seek(_frames[_curFrame].offset, SEEK_SET);
 
@@ -2423,6 +2390,11 @@ void VMDDecoder::processFrame() {
 			warning("VMDDecoder::processFrame(): Header claims there's no video, but video found (%d)", part.size);
 			_stream->skip(part.size);
 
+		} else if ((part.type == kPartTypeVideo) && externalKeyFrameUsed) {
+
+			// This video frame was replaced by an external one from a KEY file
+			_stream->skip(part.size);
+
 		} else if ((part.type == kPartTypeVideo) && _hasVideo) {
 
 			uint32 size = part.size;
@@ -2436,7 +2408,7 @@ void VMDDecoder::processFrame() {
 					byte r = _stream->readByte() << 2;
 					byte g = _stream->readByte() << 2;
 					byte b = _stream->readByte() << 2;
-					_palette.set(index + j, r, g, b); 
+					_palette.set(index + j, r, g, b);
 				}
 
 				_stream->skip((255 - count) * 3);
@@ -2493,6 +2465,220 @@ void VMDDecoder::processFrame() {
 	if (((uint32)_curFrame == (_frameCount - 1)) && (_soundStage == 2)) {
 		_audioStream->finish();
 		_soundStage = kSoundFinished;
+	}
+}
+
+bool VMDDecoder::loadKeyFrames(Common::SeekableReadStream *stream) {
+	delete _externalKeyFrameStream;
+	_externalKeyFrameStream = nullptr;
+	_externalKeyFrameOffsets.clear();
+	_externalKeyFrameSizes.clear();
+
+	if (!stream)
+		return false;
+
+	uint16 frameCount = stream->readUint16LE();
+	stream->seek(10);
+	stream->readUint32LE(); // Max size of the frame data
+	stream->readUint32LE(); // Max size of the unpacked frame data
+	uint32 tableOffset = stream->readUint32LE();
+
+	if (frameCount != _frameCount)
+		warning("VMDDecoder::loadKeyFrames(): Frame count mismatch (%d, video has %d)", frameCount, _frameCount);
+
+	// Tables of offsets and sizes of the key frames data (frame offset = 0 means "no key frame")
+	_externalKeyFrameOffsets.resize(frameCount);
+	_externalKeyFrameSizes.resize(frameCount);
+	stream->seek(tableOffset);
+	for (uint16 frame = 0; frame < frameCount; frame++)
+		_externalKeyFrameOffsets[frame] = stream->readUint32LE();
+	for (uint16 frame = 0; frame < frameCount; frame++)
+		_externalKeyFrameSizes[frame] = stream->readUint32LE();
+
+	if (stream->err() || stream->eos()) {
+		warning("VMDDecoder::loadKeyFrames(): Failed reading the key frames table");
+		_externalKeyFrameOffsets.clear();
+		_externalKeyFrameSizes.clear();
+		delete stream;
+		return false;
+	}
+
+	_externalKeyFrameStream = stream;
+	return true;
+}
+
+bool VMDDecoder::hasExternalKeyFrame(int32 frame) const {
+	return _externalKeyFrameStream &&
+		   frame >= 0 &&
+		   (uint32)frame < _externalKeyFrameOffsets.size() &&
+		   _externalKeyFrameOffsets[frame] != 0;
+}
+
+bool VMDDecoder::isFullFrame(int32 frame) const {
+	if (frame < 0 || (uint32)frame >= _frameCount)
+		return false;
+
+	// A video part that is neither a sparse block nor a delta
+	for (uint16 i = 0; i < _partsPerFrame; i++) {
+		const Part &part = _frames[frame].parts[i];
+		if (part.type == kPartTypeSeparator)
+			break;
+
+		if (part.type == kPartTypeVideo)
+			return !(part.field_E & 0x01) && !(part.flags & 0x40);
+	}
+
+	return false;
+}
+
+int32 VMDDecoder::findPreviousFullFrame(int32 frame) const {
+	for (int32 i = frame; i > 0; i--) {
+		if (hasExternalKeyFrame(i) || isFullFrame(i))
+			return i;
+	}
+
+	return 0;
+}
+
+bool VMDDecoder::renderExternalKeyFrame(int32 frame) {
+	if (!hasExternalKeyFrame(frame) || !_hasVideo || _externalCodec || (_blitMode != 0))
+		return false;
+
+	uint32 size = _externalKeyFrameSizes[frame];
+	if ((size == 0) || (size > _videoBufferSize)) {
+		warning("VMDDecoder::renderExternalKeyFrame(): Invalid key frame %d size (%u, max %u)", frame, size, _videoBufferSize);
+		return false;
+	}
+
+	if (!_externalKeyFrameStream->seek(_externalKeyFrameOffsets[frame]) ||
+	    (_externalKeyFrameStream->read(_videoBuffer[0], size) != size)) {
+		warning("VMDDecoder::renderExternalKeyFrame(): Failed reading key frame %d", frame);
+		return false;
+	}
+
+	_videoBufferLen[0] = size;
+
+	// The key frame covers the whole video area
+	Common::Rect rect(_x, _y, _x + _width, _y + _height);
+	if (renderFrame(rect))
+		_dirtyRects.push_back(rect);
+
+	return true;
+}
+
+bool VMDDecoder::safeSeekFromPreviousFullFrame(int32 frame, int whence) {
+	if (!evaluateSeekFrame(frame, whence))
+		return false;
+
+	int32 nextFrame = frame + 1;
+	if ((uint32)nextFrame >= _frameCount)
+		// Nothing to decode after it: plain seek
+		return seek(nextFrame, SEEK_SET, true);
+
+	int32 curNextFrame = _curFrame + 1;
+	if (nextFrame != curNextFrame) {
+		int32 startFrame = findPreviousFullFrame(nextFrame);
+
+		// If the current position lies in between, continue from there instead
+		if (startFrame < curNextFrame && curNextFrame < nextFrame)
+			startFrame = curNextFrame;
+
+		seek(startFrame, SEEK_SET, true);
+
+		if (hasExternalKeyFrame(startFrame))
+			_externalKeyFrameToRender = startFrame;
+
+		// Decode the frames up to the wanted one, without their sound.
+		bool savedSoundEnabled = _soundEnabled;
+		_soundEnabled = false;
+
+		Common::Rect seekRect;
+		while (_curFrame + 1 < nextFrame) {
+			createSurface();
+			processFrame();
+
+			for (const Common::Rect &rect : _dirtyRects) {
+				if (seekRect.isEmpty())
+					seekRect = rect;
+				else
+					seekRect.extend(rect);
+			}
+		}
+
+		_soundEnabled = savedSoundEnabled;
+		_safeSeekDirtyRect = seekRect;
+	}
+
+	_startTime = g_system->getMillis() - ((nextFrame + 1) * getStaticTimeToNextFrame());
+	restartSoundAt(nextFrame);
+	return true;
+}
+
+VMDDecoder::Part *VMDDecoder::findPartOfFrame(int32 frame, PartType type, uint32 &offset) {
+	if ((uint32)frame >= _frameCount)
+		return nullptr;
+
+	offset = _frames[frame].offset;
+	for (uint16 i = 0; i < _partsPerFrame; i++) {
+		Part &part = _frames[frame].parts[i];
+		if (part.type == type) {
+			return &part;
+		}
+
+		offset += part.size;
+	}
+
+	return nullptr;
+}
+
+void VMDDecoder::restartSoundAt(int32 nextFrame) {
+	if (!_hasSound || _soundStereo == 1 || _mixer->getOutputRate() == 0)
+		return;
+
+	if (_audioStream) {
+		if (_soundStage == kSoundPlaying || _soundStage == kSoundFinished) {
+			_audioStream->finish();
+			_mixer->stopHandle(_audioHandle);
+		}
+
+		delete _audioStream;
+		_audioStream = nullptr;
+	}
+
+	createAudioStream();
+	_soundEnabled = true;
+	_soundStage   = kSoundLoaded;
+
+	if (nextFrame == 0)
+		return; // Nothing more to do for frame 0, which contains the initial sound slices.
+
+	// Otherwise, we need to look for sound slices in the previous frames, as the sound
+	// is stored ahead of the video by _soundSlicesCount - 2 slices.
+	int32 frame = nextFrame - (_soundSlicesCount - 2);
+	if (frame <= 0) {
+		// Some slices must be taken from the initial slices of frame 0.
+		uint32 offset = 0;
+		Part *soundPart = findPartOfFrame(0, kPartTypeAudio, offset);
+		if (soundPart && soundPart->flags == 2 && _soundSlicesCount <= 32) {
+			_stream->seek(offset);
+			uint32 mask = _stream->readUint32LE();
+			filledSoundSlices(soundPart->size - /* mask size */ 4, mask, nextFrame);
+		} else {
+			for (int32 i = nextFrame; i < _soundSlicesCount - 1; i++)
+				emptySoundSlice(_soundDataSize * _soundBytesPerSample);
+		}
+
+		frame = 1;
+	}
+
+	for (; frame < nextFrame; ++frame) {
+		uint32 offset = 0;
+		Part *soundPart = findPartOfFrame(frame, kPartTypeAudio, offset);
+		if (soundPart && soundPart->flags == 1) {
+			_stream->seek(offset);
+			filledSoundSlice(soundPart->size);
+		} else
+			emptySoundSlice(_soundDataSize * _soundBytesPerSample);
 	}
 }
 
@@ -2560,15 +2746,9 @@ bool VMDDecoder::renderFrame(Common::Rect &rect) {
 
 	// Evaluate the block type
 	if      (type == 0x01) {
-		if (_isDouble)
-			renderBlockSparseDouble(*surface, dataPtr, *blockRect);
-		else
-			renderBlockSparse(*surface, dataPtr, *blockRect);
+		renderBlockSparse(*surface, dataPtr, *blockRect);
 	} else if (type == 0x02) {
-		if (_isDouble)
-			renderBlockWholeDouble(*surface, dataPtr, *blockRect);
-		else
-			renderBlockWhole(*surface, dataPtr, *blockRect);
+		renderBlockWhole(*surface, dataPtr, *blockRect);
 	} else if (type == 0x03)
 		renderBlockRLE     (*surface, dataPtr, *blockRect);
 	else if (type == 0x42)
@@ -2775,7 +2955,10 @@ void VMDDecoder::filledSoundSlice(uint32 size) {
 		_audioStream->queueAudioStream(sliceStream);
 }
 
-void VMDDecoder::filledSoundSlices(uint32 size, uint32 mask) {
+void VMDDecoder::filledSoundSlices(uint32 size, uint32 mask, uint8 firstSlice) {
+	// The slices past the 32nd are a single block, which cannot be started in its middle
+	assert((firstSlice == 0) || (_soundSlicesCount <= 32));
+
 	bool fillInfo[32];
 
 	uint8 max;
@@ -2797,7 +2980,10 @@ void VMDDecoder::filledSoundSlices(uint32 size, uint32 mask) {
 		extraSize = 0;
 
 	for (uint8 i = 0; i < max; i++)
-		if (fillInfo[i])
+		if (i < firstSlice) {
+			if (fillInfo[i])
+				_stream->skip(_soundDataSize + extraSize);
+		} else if (fillInfo[i])
 			filledSoundSlice(_soundDataSize + extraSize);
 		else
 			emptySoundSlice(_soundDataSize * _soundBytesPerSample);
@@ -2866,7 +3052,7 @@ public:
 	}
 
 protected:
-	virtual void reset() {
+	void reset() override {
 		Audio::DVI_ADPCMStream::reset();
 		_status.ima_ch[0].last = _startPredictorValue;
 		_status.ima_ch[0].stepIndex = _startIndexValue;
@@ -3001,6 +3187,10 @@ bool VMDDecoder::hasVideo() const {
 	return _hasVideo;
 }
 
+bool VMDDecoder::hasVideoData() const {
+	return _hasVideoData;
+}
+
 bool VMDDecoder::isPaletted() const {
 	return _isPaletted;
 }
@@ -3097,5 +3287,3 @@ Audio::AudioStream *AdvancedVMDDecoder::VMDAudioTrack::getAudioStream() const {
 }
 
 } // End of namespace Video
-
-#endif // VIDEO_COKTELDECODER_H

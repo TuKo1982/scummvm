@@ -22,7 +22,9 @@ endif
 PLUGINS :=
 MODULES := test devtools base $(MODULES)
 
+ifeq (,$(filter updatepot,$(MAKECMDGOALS)))
 -include engines/engines.mk
+endif
 
 # After the game specific modules follow the shared modules
 MODULES += \
@@ -458,6 +460,9 @@ DIST_FILES_SHADERS+=$(wildcard $(srcdir)/engines/hpl1/engine/impl/shaders/*)
 endif
 ifdef ENABLE_FREESCAPE
 DIST_FILES_SHADERS+=$(wildcard $(srcdir)/engines/freescape/shaders/*)
+endif
+ifdef ENABLE_COLONY
+DIST_FILES_SHADERS+=$(wildcard $(srcdir)/engines/colony/shaders/*)
 endif
 endif
 

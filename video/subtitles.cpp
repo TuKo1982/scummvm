@@ -162,20 +162,23 @@ int SRTEntryComparatorBSearch(const void *item1, const void *item2) {
 
 bool SRTParser::parseFile(const Common::Path &fname) {
 	Common::File f;
-
-	cleanup();
-
 	if (!f.open(fname)) {
+		cleanup();
 		return false;
 	}
+	return parseStream(f, fname);
+}
 
-	byte buf[3];
-	f.read(buf, 3);
+bool SRTParser::parseStream(Common::SeekableReadStream &f, const Common::Path &fname) {
+	cleanup();
+
+	byte buf[3] = {0, 0, 0};
+	const uint32 bytesRead = f.read(buf, 3);
 
 	int line = 0;
 
 	// Skip UTF header if present
-	if (buf[0] != 0xef || buf[1] != 0xbb || buf[2] != 0xbf)
+	if (bytesRead != 3 || buf[0] != 0xef || buf[1] != 0xbb || buf[2] != 0xbf)
 		f.seek(0);
 
 	while (!f.eos()) {
@@ -265,6 +268,8 @@ bool SRTParser::parseFile(const Common::Path &fname) {
 }
 
 const Common::Array<SubtitlePart> *SRTParser::getSubtitleParts(uint32 timestamp) const {
+	if (_entries.empty())
+		return nullptr;
 	SRTEntry test(0, timestamp, 0, "");
 	SRTEntry *testptr = &test;
 
@@ -616,11 +621,7 @@ void Subtitles::renderSubtitle() const {
 
 		Common::U32String u32_text = convertBiDiU32String(part.text).visual;
 
-		font->drawString(&_surface, u32_text, part.left, currentY, partWidth, _blackColor, Graphics::kTextAlignLeft);
-		font->drawString(&_surface, u32_text, part.left + SHADOW * 2, currentY, partWidth, _blackColor, Graphics::kTextAlignLeft);
-		font->drawString(&_surface, u32_text, part.left, currentY + SHADOW * 2, partWidth, _blackColor, Graphics::kTextAlignLeft);
-		font->drawString(&_surface, u32_text, part.left + SHADOW * 2, currentY + SHADOW * 2, partWidth, _blackColor, Graphics::kTextAlignLeft);
-		font->drawString(&_surface, u32_text, part.left + SHADOW, currentY + SHADOW, partWidth, _color, Graphics::kTextAlignLeft);
+		drawSubtitleText(*font, u32_text, part.left, currentY, partWidth);
 
 	}
 
@@ -631,6 +632,14 @@ void Subtitles::renderSubtitle() const {
 	_drawRect.setWidth(maxWidth + SHADOW * 2);
 	_drawRect.setHeight(currentY + SHADOW * 2);
 	_drawRect.clip(_realBBox.width(), _realBBox.height());
+}
+
+void Subtitles::drawSubtitleText(const Graphics::Font &font, const Common::U32String &text, int x, int y, int width) const {
+	font.drawString(&_surface, text, x, y, width, _blackColor, Graphics::kTextAlignLeft);
+	font.drawString(&_surface, text, x + SHADOW * 2, y, width, _blackColor, Graphics::kTextAlignLeft);
+	font.drawString(&_surface, text, x, y + SHADOW * 2, width, _blackColor, Graphics::kTextAlignLeft);
+	font.drawString(&_surface, text, x + SHADOW * 2, y + SHADOW * 2, width, _blackColor, Graphics::kTextAlignLeft);
+	font.drawString(&_surface, text, x + SHADOW, y + SHADOW, width, _color, Graphics::kTextAlignLeft);
 }
 
 } // End of namespace Video

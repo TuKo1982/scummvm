@@ -64,10 +64,14 @@
 
 #include "backends/graphics/android/android-graphics.h"
 
+#include "backends/mixer/android/android-mixer.h"
+
 #include "backends/audiocd/default/default-audiocd.h"
 #include "backends/events/default/default-events.h"
+#include "backends/mixer/mixer.h"
 #include "backends/mutex/pthread/pthread-mutex.h"
 #include "backends/saves/default/default-saves.h"
+#include "backends/text-to-speech/android/android-text-to-speech.h"
 #include "backends/timer/default/default-timer.h"
 
 #include "backends/keymapper/keymapper.h"
@@ -91,15 +95,15 @@ const char *android_log_tag = "ScummVM";
 extern "C" {
 	void __assert(const char *file, int line, const char *expr) {
 		__android_log_assert(expr, android_log_tag,
-								"Assertion failure: '%s' in %s:%d",
-								 expr, file, line);
+		                     "Assertion failure: '%s' in %s:%d",
+		                     expr, file, line);
 	}
 
 	void __assert2(const char *file, int line, const char *func,
 					const char *expr) {
 		__android_log_assert(expr, android_log_tag,
-								"Assertion failure: '%s' in %s:%d (%s)",
-								 expr, file, line, func);
+		                     "Assertion failure: '%s' in %s:%d (%s)",
+		                     expr, file, line, func);
 	}
 }
 
@@ -181,13 +185,10 @@ public:
 	}
 };
 
-OSystem_Android::OSystem_Android(int audio_sample_rate, int audio_buffer_size) :
-	_audio_sample_rate(audio_sample_rate),
-	_audio_buffer_size(audio_buffer_size),
+OSystem_Android::OSystem_Android() :
 	_screen_changeid(0),
 	_virtkeybd_on(false),
-	_mixer(0),
-	_event_queue_lock(0),
+	_event_queue_lock(nullptr),
 	_touch_pt_down(),
 	_touch_pt_scroll(),
 	_touch_pt_dt(),
@@ -243,22 +244,10 @@ OSystem_Android::OSystem_Android(int audio_sample_rate, int audio_buffer_size) :
 
 OSystem_Android::~OSystem_Android() {
 	ENTER();
-	// _audiocdManager should be deleted before _mixer!
-	// It is normally deleted in proper order in the OSystem destructor.
-	// However, currently _mixer is deleted here (OSystem_Android)
-	// and in the ModularBackend destructor,
-	// hence unless _audiocdManager is deleted here first,
-	// it will cause a crash for the Android app (arm64 v8a) upon exit
-	// -- when the audio cd manager was actually used eg. audio cd test of the testbed
-	// FIXME: A more proper fix would probably be to:
-	//        - delete _mixer in the base class (OSystem) after _audiocdManager (this is already the current behavior)
-	//	      - remove its deletion from OSystem_Android and ModularBackend (this is what needs to be fixed).
-	delete _audiocdManager;
-	_audiocdManager = 0;
-	delete _mixer;
-	_mixer = 0;
+
 	_fsFactory = 0;
 	AndroidFilesystemFactory::destroy();
+
 	delete _timerManager;
 	_timerManager = 0;
 
@@ -266,6 +255,9 @@ OSystem_Android::~OSystem_Android() {
 
 	delete _savefileManager;
 	_savefileManager = 0;
+
+	delete _textToSpeechManager;
+	_textToSpeechManager = 0;
 
 	// Uninitialize graphics manager now to avoid it to be done later when touch controls are destroyed
 	delete _graphicsManager;
@@ -299,131 +291,6 @@ void *OSystem_Android::timerThreadFunc(void *arg) {
 		timer->handler();
 		nanosleep(&tv, 0);
 	}
-
-	JNI::detachThread();
-
-	return 0;
-}
-
-void *OSystem_Android::audioThreadFunc(void *arg) {
-	JNI::attachThread();
-
-	OSystem_Android *system = (OSystem_Android *)arg;
-	Audio::MixerImpl *mixer = system->_mixer;
-
-	uint buf_size = system->_audio_buffer_size;
-
-	JNIEnv *env = JNI::getEnv();
-
-	jbyteArray bufa = env->NewByteArray(buf_size);
-
-	bool paused = true;
-
-	int offset, left, written, i;
-
-	struct timespec tv_delay;
-	tv_delay.tv_sec = 0;
-	tv_delay.tv_nsec = 20 * 1000 * 1000;
-
-	uint msecs_full = buf_size * 1000 / (mixer->getOutputRate() * 2 * 2);
-
-	struct timespec tv_full;
-	tv_full.tv_sec = 0;
-	tv_full.tv_nsec = msecs_full * 1000 * 1000;
-
-	uint silence_count = 33;
-
-	while (!system->_audio_thread_exit) {
-		if (JNI::pause) {
-			JNI::setAudioStop();
-
-			paused = true;
-			silence_count = 33;
-
-			LOGD("audio thread going to sleep");
-			sem_wait(&JNI::pause_sem);
-			LOGD("audio thread woke up");
-		}
-
-		byte *buf = (byte *)env->GetPrimitiveArrayCritical(bufa, 0);
-		assert(buf);
-
-		int samples = mixer->mixCallback(buf, buf_size);
-
-		bool silence = samples < 1;
-
-		// looks stupid, and it is, but currently there's no way to detect
-		// silence-only buffers from the mixer
-		if (!silence) {
-			silence = true;
-
-			for (i = 0; i < samples; i += 2)
-				// SID streams constant crap
-				if (READ_UINT16(buf + i) > 32) {
-					silence = false;
-					break;
-				}
-		}
-
-		env->ReleasePrimitiveArrayCritical(bufa, buf, 0);
-
-		if (silence) {
-			if (!paused)
-				silence_count++;
-
-			// only pause after a while to prevent toggle mania
-			if (silence_count > 32) {
-				if (!paused) {
-					LOGD("AudioTrack pause");
-
-					JNI::setAudioPause();
-					paused = true;
-				}
-
-				nanosleep(&tv_full, 0);
-
-				continue;
-			}
-		}
-
-		if (paused) {
-			LOGD("AudioTrack play");
-
-			JNI::setAudioPlay();
-			paused = false;
-
-			silence_count = 0;
-		}
-
-		offset = 0;
-		left = buf_size;
-		written = 0;
-
-		while (left > 0) {
-			written = JNI::writeAudio(env, bufa, offset, left);
-
-			if (written < 0) {
-				LOGE("AudioTrack error: %d", written);
-				break;
-			}
-
-			// buffer full
-			if (written < left)
-				nanosleep(&tv_delay, 0);
-
-			offset += written;
-			left -= written;
-		}
-
-		if (written < 0)
-			break;
-
-		// prepare the next buffer, and run into the blocking AudioTrack.write
-	}
-
-	JNI::setAudioStop();
-
-	env->DeleteLocalRef(bufa);
 
 	JNI::detachThread();
 
@@ -547,12 +414,10 @@ void OSystem_Android::initBackend() {
 	Common::String basePath = JNI::getScummVMBasePath();
 
 	_savefileManager = new AndroidSaveFileManager(Common::Path(basePath, Common::Path::kNativeSeparator).joinInPlace("saves"));
-	// TODO remove the debug message eventually
 	LOGD("Setting DefaultSaveFileManager path to: %s", ConfMan.getPath("savepath").toString(Common::Path::kNativeSeparator).c_str());
 
 
 	ConfMan.registerDefault("iconspath", Common::Path(basePath, Common::Path::kNativeSeparator).joinInPlace("icons"));
-	// TODO remove the debug message eventually
 	LOGD("Setting Default Icons and Shaders path to: %s", ConfMan.getPath("iconspath").toString(Common::Path::kNativeSeparator).c_str());
 
 	_timerManager = new DefaultTimerManager();
@@ -561,23 +426,27 @@ void OSystem_Android::initBackend() {
 
 	gettimeofday(&_startTime, 0);
 
-	// The division by four happens because the Mixer stores the size in frame units
-	// instead of bytes; this means that, since we have audio in stereo (2 channels)
-	// with a word size of 16 bit (2 bytes), we have to divide the effective size by 4.
-	_mixer = new Audio::MixerImpl(_audio_sample_rate, true, _audio_buffer_size / 4);
-	_mixer->setReady(true);
-
 	_timer_thread_exit = false;
 	pthread_create(&_timer_thread, 0, timerThreadFunc, this);
 
-	_audio_thread_exit = false;
-	pthread_create(&_audio_thread, 0, audioThreadFunc, this);
+	_mixerManager = AndroidMixerManager::make();
+	_mixerManager->init();
 
 	JNI::DPIValues dpi;
 	JNI::getDPI(dpi);
 	_touchControls.init(dpi[2]);
 
 	_graphicsManager = new AndroidGraphicsManager();
+
+#ifdef USE_TTS
+	// Initialize Text to Speech manager
+	_textToSpeechManager = new AndroidTextToSpeechManager();
+#ifdef USE_TRANSLATION
+	_textToSpeechManager->setLanguage(TransMan.getCurrentLanguage());
+#else
+	_textToSpeechManager->setLanguage("en");
+#endif
+#endif
 
 	// renice this thread to boost the audio thread
 	if (setpriority(PRIO_PROCESS, 0, 19) < 0)
@@ -807,7 +676,6 @@ void OSystem_Android::setPause(bool value) {
 	}
 }
 
-// TODO Re-eval if we need this here
 Common::HardwareInputSet *OSystem_Android::getHardwareInputSet() {
 	using namespace Common;
 
@@ -817,12 +685,6 @@ Common::HardwareInputSet *OSystem_Android::getHardwareInputSet() {
 	inputSet->addHardwareInputSet(new JoystickHardwareInputSet(defaultJoystickButtons, defaultJoystickAxes));
 
 	return inputSet;
-}
-
-// TODO Re-eval if we need this here
-Common::KeymapArray OSystem_Android::getGlobalKeymaps() {
-	Common::KeymapArray globalMaps = BaseBackend::getGlobalKeymaps();
-	return globalMaps;
 }
 
 Common::KeymapperDefaultBindings *OSystem_Android::getKeymapperDefaultBindings() {
@@ -919,23 +781,20 @@ Common::MutexInternal *OSystem_Android::createMutex() {
 void OSystem_Android::quit() {
 	ENTER();
 
-	_audio_thread_exit = true;
+	AndroidMixerManager *mixerManager = dynamic_cast<AndroidMixerManager *>(_mixerManager);
+
+	mixerManager->signalQuit();
 	_timer_thread_exit = true;
 
 	JNI::wakeupForQuit();
 	JNI::setReadyForEvents(false);
 
-	pthread_join(_audio_thread, 0);
+	mixerManager->quit();
 	pthread_join(_timer_thread, 0);
 }
 
 void OSystem_Android::setWindowCaption(const Common::U32String &caption) {
 	JNI::setWindowCaption(caption);
-}
-
-Audio::Mixer *OSystem_Android::getMixer() {
-	assert(_mixer);
-	return _mixer;
 }
 
 void OSystem_Android::getTimeAndDate(TimeDate &td, bool skipRecord) const {
@@ -985,8 +844,8 @@ void OSystem_Android::logMessage(LogMessageType::Type type, const char *message)
 
 Common::String OSystem_Android::getSystemLanguage() const {
 	return Common::String::format("%s_%s",
-							getSystemProperty("persist.sys.language").c_str(),
-							getSystemProperty("persist.sys.country").c_str());
+	                              getSystemProperty("persist.sys.language").c_str(),
+	                              getSystemProperty("persist.sys.country").c_str());
 }
 
 bool OSystem_Android::openUrl(const Common::String &url) {

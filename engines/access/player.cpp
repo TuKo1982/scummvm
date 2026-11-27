@@ -26,6 +26,7 @@
 #include "access/resources.h"
 #include "access/amazon/amazon_player.h"
 #include "access/martian/martian_player.h"
+#include "access/noctropolis/noctropolis_player.h"
 
 namespace Access {
 
@@ -37,6 +38,9 @@ Player *Player::init(AccessEngine *vm) {
 	case kGameMartianMemorandum:
 		vm->_playerDataCount = 10;
 		return new Martian::MartianPlayer(vm);
+	case kGameNoctropolis:
+		vm->_playerDataCount = 0;
+		return new Noctropolis::NoctropolisPlayer(vm);
 	default:
 		vm->_playerDataCount = 8;
 		return new Player(vm);
@@ -48,7 +52,7 @@ Player::Player(AccessEngine *vm) : Manager(vm), ImageEntry() {
 	_playerSprites1 = nullptr;
 	_manPal1 = nullptr;
 	_frameNumber = 0;
-	_rawTempL = 0;
+	_rawXTempL = 0;
 	_rawXTemp = 0;
 	_rawYTempL = 0;
 	_rawYTemp = 0;
@@ -110,7 +114,7 @@ void Player::load() {
 	_walkOffDL = new Common::Point[dataCount];
 
 	// NOTE: Although the values get set here to Amazon defaults, they are overridden
-	// in both AmazonPlayer and MartianPlayer load() functions.
+	// in all the sub-class load() functions.
 	_playerOffset.x = _vm->_screen->_scaleTable1[25];
 	_playerOffset.y = _vm->_screen->_scaleTable1[67];
 	_leftDelta = -3;
@@ -132,25 +136,41 @@ void Player::load() {
 
 	_playerSprites = _playerSprites1;
 	if (_manPal1) {
-		// Those values are from MM as Amazon doesn't use it
-		Common::copy(_manPal1 + 0x2A0, _manPal1 + 0x2A0 + 0x42, _vm->_screen->_manPal);
+		if (_vm->gameIs(kGameNoctropolis)) {
+			//if (_vm->_room->_roomFlag & kRoomFlagStiletto) {
+			//	Common::copy(_manPal1 + 0x1e0, _manPal1 + 0x1e0 + 99, _vm->_screen->_stilPal);
+			//}
+			Common::copy(_manPal1 + 0x240, _manPal1 + 0x240 + 0x84, _vm->_screen->_manPal);
+		} else {
+			// Those values are from MM as Amazon doesn't use it
+			Common::copy(_manPal1 + 0x2A0, _manPal1 + 0x2A0 + 0x42, _vm->_screen->_manPal);
+		}
 	} else {
-		Common::fill(_vm->_screen->_manPal, _vm->_screen->_manPal + 0x60, 0);
+		Common::fill(_vm->_screen->_manPal, _vm->_screen->_manPal + 0x84, 0);
 	}
 }
 
-void Player::loadTexPalette() {
-	Resource *texPal = _vm->_files->loadFile("TEXPAL.COL");
-	int size = texPal->_size;
+void Player::loadPalResource(Resource *pal) {
+	int size = pal->_size;
 	assert(size == 768);
 	_manPal1 = new byte[size];
-	memcpy(_manPal1, texPal->data(), size);
+	memcpy(_manPal1, pal->data(), size);
+}
+
+void Player::loadTexPalette() {
+	Resource *pal = _vm->_files->loadRawFile("TEXPAL.COL");
+	loadPalResource(pal);
+	delete pal;
+}
+
+void Player::loadNoctPalette(int fileNum, int subFile) {
+	Resource *pal = _vm->_files->loadFile(fileNum, subFile);
+	loadPalResource(pal);
+	delete pal;
 }
 
 void Player::loadSprites(const Common::Path &name) {
-	freeSprites();
-
-	Resource *data = _vm->_files->loadFile(name);
+	Resource *data = _vm->_files->loadRawFile(name);
 
 #if 0
 	Common::DumpFile *outFile = new Common::DumpFile();
@@ -180,7 +200,7 @@ void Player::removeSprite1() {
 
 bool Player::isMMHover() const {
 	// Whether or not this is MM and the player is on the hoverboard.
-	return (_vm->getGameID() == kGameMartianMemorandum &&
+	return (_vm->gameIs(kGameMartianMemorandum) &&
 		_vm->_flags[174] == 1);
 }
 
@@ -191,7 +211,7 @@ void Player::calcManScale() {
 		_vm->_screen->setScaleTable(_vm->_scale);
 
 		_playerOffset.x = _vm->_screen->_scaleTable1[20];
-		_playerOffset.y = _vm->_screen->_scaleTable1[(_vm->getGameID() == kGameMartianMemorandum) ? 62 : 67];
+		_playerOffset.y = _vm->_screen->_scaleTable1[(_vm->gameIs(kGameMartianMemorandum)) ? 62 : 67];
 		_inactiveYOff = _playerOffset.y;
 	}
 }
@@ -240,7 +260,7 @@ void Player::jetpack() {
 void Player::walk() {
 	_collideFlag = false;
 
-	if (_vm->getGameID() == kGameMartianMemorandum && _vm->_flags[173] == 1) {
+	if (_vm->gameIs(kGameMartianMemorandum) && _vm->_flags[173] == 1) {
 		// Special case for MM Jetpack
 		jetpack();
 		return;
@@ -324,9 +344,10 @@ void Player::walkUp() {
 
 		calcManScale();
 
-		if (_vm->getGameID() == kGameMartianMemorandum && _vm->_flags[174] == 0 && (_frame == 8 || _frame == 12))
+		// Note: Flag 174 is Hoverboard.
+		if (_vm->gameIs(kGameMartianMemorandum) && _vm->_flags[174] == 0 && (_frame == 8 || _frame == 12))
 			_vm->_sound->playSound(0);
-		else if (_vm->getGameID() == kGameAmazon && _vm->_currentMan != 3 && (_frame == 17 || _frame == 21))
+		else if (_vm->gameIs(kGameAmazon) && _vm->_currentMan != 3 && (_frame == 17 || _frame == 21))
 			_vm->_sound->playSound(0);
 
 		if (++_frame > _upWalkMax)
@@ -355,9 +376,9 @@ void Player::walkDown() {
 
 		calcManScale();
 
-		if (_vm->getGameID() == kGameMartianMemorandum && _vm->_flags[174] == 0 && (_frame == 17 || _frame == 21))
+		if (_vm->gameIs(kGameMartianMemorandum) && _vm->_flags[174] == 0 && (_frame == 17 || _frame == 21))
 			_vm->_sound->playSound(0);
-		else if (_vm->getGameID() == kGameAmazon && _vm->_currentMan != 3 && (_frame == 10 || _frame == 14))
+		else if (_vm->gameIs(kGameAmazon) && _vm->_currentMan != 3 && (_frame == 10 || _frame == 14))
 			_vm->_sound->playSound(0);
 
 		if (++_frame > _downWalkMax)
@@ -382,7 +403,7 @@ void Player::walkLeft() {
 	if (flag) {
 		int walkOffset = _walkOffLeft[_frame - _sideWalkMin];
 		int tempL = _rawPlayerLow.x - (isMMHover() ? 2 : _vm->_screen->_scaleTable2[walkOffset]);
-		_rawTempL = (byte)tempL;
+		_rawXTempL = (byte)tempL;
 		_rawXTemp = _rawPlayer.x - (isMMHover() ? 2 : _vm->_screen->_scaleTable1[walkOffset]) -
 			(tempL < 0 ? 1 : 0);
 	} else {
@@ -394,12 +415,12 @@ void Player::walkLeft() {
 		plotCom2();
 	} else {
 		_rawPlayer.x = _rawXTemp;
-		_rawPlayerLow.x = _rawTempL;
+		_rawPlayerLow.x = _rawXTempL;
 		++_frame;
 
-		if (_vm->getGameID() == kGameMartianMemorandum && _vm->_flags[174] == 0 && (_frame == 7 || _frame == 3))
+		if (_vm->gameIs(kGameMartianMemorandum) && _vm->_flags[174] == 0 && (_frame == 7 || _frame == 3))
 			_vm->_sound->playSound(0);
-		else if (_vm->getGameID() == kGameAmazon && _vm->_currentMan != 3 && (_frame == 1 || _frame == 5))
+		else if (_vm->gameIs(kGameAmazon) && _vm->_currentMan != 3 && (_frame == 1 || _frame == 5))
 			_vm->_sound->playSound(0);
 
 		if (_frame > _sideWalkMax)
@@ -424,7 +445,7 @@ void Player::walkRight() {
 	if (flag) {
 		int walkOffset = _walkOffRight[_frame - _sideWalkMin];
 		int tempL = _rawPlayerLow.x + (isMMHover() ? 2 : _vm->_screen->_scaleTable2[walkOffset]);
-		_rawTempL = (byte)tempL;
+		_rawXTempL = (byte)tempL;
 		_rawXTemp = _rawPlayer.x + (isMMHover() ? 2 : _vm->_screen->_scaleTable1[walkOffset]) +
 			(tempL >= 0x100 ? 1 : 0);
 	} else {
@@ -436,12 +457,12 @@ void Player::walkRight() {
 		plotCom2();
 	} else {
 		_rawPlayer.x = _rawXTemp;
-		_rawPlayerLow.x = _rawTempL;
+		_rawPlayerLow.x = _rawXTempL;
 		++_frame;
 
-		if (_vm->getGameID() == kGameMartianMemorandum && _vm->_flags[174] == 0 && (_frame == 7 || _frame == 3))
+		if (_vm->gameIs(kGameMartianMemorandum) && _vm->_flags[174] == 0 && (_frame == 7 || _frame == 3))
 			_vm->_sound->playSound(0);
-		else if (_vm->getGameID() == kGameAmazon && _vm->_currentMan != 3 && (_frame == 1 || _frame == 5))
+		else if (_vm->gameIs(kGameAmazon) && _vm->_currentMan != 3 && (_frame == 1 || _frame == 5))
 			_vm->_sound->playSound(0);
 
 		// Useless check removed
@@ -468,7 +489,7 @@ void Player::walkUpLeft() {
 	if (flag) {
 		walkOffset = _walkOffUL[_frame - _diagUpWalkMin].x;
 		tempL = _rawPlayerLow.x - _vm->_screen->_scaleTable2[walkOffset];
-		_rawTempL = (byte)tempL;
+		_rawXTempL = (byte)tempL;
 		_rawXTemp = _rawPlayer.x - _vm->_screen->_scaleTable1[walkOffset] -
 			(tempL < 0 ? 1 : 0);
 	} else {
@@ -486,7 +507,7 @@ void Player::walkUpLeft() {
 	} else {
 		_rawPlayer.x = _rawXTemp;
 		_rawPlayer.y = _rawYTemp;
-		_rawPlayerLow.x = _rawTempL;
+		_rawPlayerLow.x = _rawXTempL;
 		_rawPlayerLow.y = _rawYTempL;
 
 		++_frame;
@@ -518,7 +539,7 @@ void Player::walkDownLeft() {
 	if (flag) {
 		walkOffset = _walkOffDL[_frame - _sideWalkMin].x;
 		tempL = _rawPlayerLow.x - _vm->_screen->_scaleTable2[walkOffset];
-		_rawTempL = (byte)tempL;
+		_rawXTempL = (byte)tempL;
 		_rawXTemp = _rawPlayer.x - _vm->_screen->_scaleTable1[walkOffset] -
 			(tempL < 0 ? 1 : 0);
 	} else {
@@ -536,7 +557,7 @@ void Player::walkDownLeft() {
 	} else {
 		_rawPlayer.x = _rawXTemp;
 		_rawPlayer.y = _rawYTemp;
-		_rawPlayerLow.x = _rawTempL;
+		_rawPlayerLow.x = _rawXTempL;
 		_rawPlayerLow.y = _rawYTempL;
 
 		++_frame;
@@ -568,7 +589,7 @@ void Player::walkUpRight() {
 	if (flag) {
 		walkOffset = _walkOffUR[_frame - _diagUpWalkMin].x;
 		tempL = _rawPlayerLow.x + _vm->_screen->_scaleTable2[walkOffset];
-		_rawTempL = (byte)tempL;
+		_rawXTempL = (byte)tempL;
 		_rawXTemp = _rawPlayer.x + _vm->_screen->_scaleTable1[walkOffset] +
 			(tempL >= 0x100 ? 1 : 0);
 	} else {
@@ -586,7 +607,7 @@ void Player::walkUpRight() {
 	} else {
 		_rawPlayer.x = _rawXTemp;
 		_rawPlayer.y = _rawYTemp;
-		_rawPlayerLow.x = _rawTempL;
+		_rawPlayerLow.x = _rawXTempL;
 		_rawPlayerLow.y = _rawYTempL;
 
 		++_frame;
@@ -618,7 +639,7 @@ void Player::walkDownRight() {
 	if (flag) {
 		walkOffset = _walkOffUR[_frame - _diagDownWalkMin].x;
 		tempL = _rawPlayerLow.x + _vm->_screen->_scaleTable2[walkOffset];
-		_rawTempL = (byte)tempL;
+		_rawXTempL = (byte)tempL;
 		_rawXTemp = _rawPlayer.x + _vm->_screen->_scaleTable1[walkOffset] +
 			(tempL >= 0x100 ? 1 : 0);
 	} else {
@@ -636,7 +657,7 @@ void Player::walkDownRight() {
 	} else {
 		_rawPlayer.x = _rawXTemp;
 		_rawPlayer.y = _rawYTemp;
-		_rawPlayerLow.x = _rawTempL;
+		_rawPlayerLow.x = _rawXTempL;
 		_rawPlayerLow.y = _rawYTempL;
 
 		calcManScale();
@@ -729,16 +750,19 @@ void Player::plotCom(int flags) {
 }
 
 void Player::plotCom0() {
-	plotCom(_vm->getGameID() == kGameAmazon ? 0 : IMGFLAG_BACKWARDS);
+	plotCom(_vm->gameIs(kGameAmazon) ? 0 : IMGFLAG_BACKWARDS);
 }
 
 void Player::plotCom1() {
-	plotCom(_vm->getGameID() == kGameAmazon ? IMGFLAG_BACKWARDS : 0);
+	plotCom(_vm->gameIs(kGameAmazon) ? IMGFLAG_BACKWARDS : 0);
 }
 
 void Player::plotCom2() {
 	// WORKAROUND: Amazon has at least one cutscene with the player not properly turned off
-	if (!_playerOff && _spritesPtr != nullptr) {
+	if (_playerOff)
+		return;
+
+	if (_spritesPtr != nullptr) {
 		ImageEntry ie = *this;
 		if (!isMMHover()) {
 			_vm->_images.addToList(ie);

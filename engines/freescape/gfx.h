@@ -76,8 +76,23 @@ public:
 	 *  Swap the buffers, making the drawn screen visible
 	 */
 	virtual void flipBuffer() {}
+
+	/**
+	 * Select the current eye for the red/blue stereoscopic 3D effect.
+	 * 0 = disabled (normal rendering), -1 = left eye (red), +1 = right eye (blue),
+	 * 2 = mono anaglyph at screen depth (red + blue).
+	 */
+	enum StereoEye {
+		kStereoEyeNone = 0,
+		kStereoEyeLeft = -1,
+		kStereoEyeRight = 1,
+		kStereoEyeFlatAnaglyph = 2
+	};
+	virtual void setStereoEye(StereoEye eye) { _stereoEye = eye; }
+	void setStereoParameters(float separation, float convergence);
+
 	virtual void useColor(uint8 r, uint8 g, uint8 b) = 0;
-	virtual void depthTesting(bool enabled) {};
+	virtual void enableCulling(bool enabled) {};
 	virtual void polygonOffset(bool enabled) = 0;
 
 	virtual Texture *createTexture(const Graphics::Surface *surface, bool is3D = false) = 0;
@@ -100,8 +115,10 @@ public:
 
 	void setColorRemaps(ColorReMap *colorRemaps);
 	virtual void clear(uint8 r, uint8 g, uint8 b, bool ignoreViewport = false) = 0;
+	virtual void clearDepthBuffer(bool ignoreViewport = false) {}
 	virtual void drawFloor(uint8 color) = 0;
 	virtual void drawBackground(uint8 color);
+	virtual void fillViewportStippled(uint8 r1, uint8 g1, uint8 b1, uint8 r2, uint8 g2, uint8 b2, byte *stipple) {}
 
 	void drawEclipse(uint8 color1, uint8 color2, float difference);
 	virtual void drawSkybox(Texture *texture, Math::Vector3d camera) {};
@@ -287,17 +304,28 @@ public:
 	int _inkColor;
 	int _paperColor;
 	int _underFireBackgroundColor;
+	int _fourColorBackground;
 	Common::Point _shakeOffset;
 	byte _stipples[16][128];
+
+	// Amiga/Atari hardware palette cycling for pulsating surfaces.
+	// Castle Master: COLOR15, every 4 frames, per-area gated.
+	// Dark Side: COLOR5, every 2 frames, always active.
+	Common::Array<uint16> _colorCyclingTable;
+	int _colorCyclingIndex;
+	int _colorCyclingTimer;     // -1 = disabled, >=0 = active
+	int _colorCyclingPaletteIndex; // which palette entry to cycle (5 or 15)
+	int _colorCyclingSpeed;     // frames between changes (2 or 4)
+	void updateColorCycling();
 
 	int _scale;
 
 	// debug flags
 	bool _debugRenderBoundingBoxes;
-	int _debugBoundingBoxFilterID;
+	bool _debugRenderOcclusionBoxes;
 	bool _debugRenderWireframe;
 	bool _debugRenderNormals;
-	int _debugHighlightObjectID;
+	Common::Array<uint8> _debugHighlightObjectIDs;
 
 	// for drawing bounding boxes
 	virtual void drawAABB(const Math::AABB &aabb, uint8 r, uint8 g, uint8 b) {}
@@ -333,6 +361,13 @@ protected:
 	Math::Frustum _frustum;
 
 	Math::Matrix4 makeProjectionMatrix(float fov, float nearClipPlane, float farClipPlane) const;
+	void applyStereoTint(uint8 &r, uint8 &g, uint8 &b) const;
+	void getStereoCamera(const Math::Vector3d &pos, const Math::Vector3d &interest, Math::Vector3d &eyePos, Math::Vector3d &eyeInterest) const;
+	float getStereoFrustumOffset(float nearClipPlane, bool mirroredProjection) const;
+
+	StereoEye _stereoEye;
+	float _stereoSeparation; // half of the inter-ocular distance, in world units
+	float _stereoConvergence; // distance to the zero-parallax plane, in world units
 };
 
 Graphics::RendererType determinateRenderType();

@@ -45,6 +45,7 @@
 #include "gob/dataio.h"
 #include "gob/inter.h"
 #include "gob/game.h"
+#include "gob/hotspots.h"
 #include "gob/script.h"
 #include "gob/expression.h"
 #include "gob/videoplayer.h"
@@ -86,6 +87,7 @@ void Inter_v7::setupOpcodesDraw() {
 	OPCODEDRAW(0x8A, o7_findFile);
 	OPCODEDRAW(0x8B, o7_findNextFile);
 	OPCODEDRAW(0x8C, o7_getSystemProperty);
+	OPCODEDRAW(0x8D, o7_getVmdCurrentFrameRect);
 	OPCODEDRAW(0x8E, o7_getFileInfo);
 	OPCODEDRAW(0x90, o7_loadImage);
 	OPCODEDRAW(0x91, o7_copyDataToClipboard);
@@ -140,6 +142,7 @@ void Inter_v7::setupOpcodesDraw() {
 void Inter_v7::setupOpcodesFunc() {
 	Inter_Playtoons::setupOpcodesFunc();
 	OPCODEFUNC(0x03, o7_loadCursor);
+	OPCODEFUNC(0x14, o7_keyFunc);
 	OPCODEFUNC(0x11, o7_printText);
 	OPCODEFUNC(0x33, o7_fillRect);
 	OPCODEFUNC(0x34, o7_drawLine);
@@ -164,6 +167,7 @@ void Inter_v7::setupOpcodesGob() {
 	OPCODEGOB(410, o7_resolvePath);
 	OPCODEGOB(420, o7_ansiToOEM);
 	OPCODEGOB(421, o7_oemToANSI);
+	OPCODEGOB(457, o7_calculator);
 	OPCODEGOB(512, o7_setDBStringEncoding);
 	OPCODEGOB(513, o7_gob0x201);
 	OPCODEGOB(600, o7_getFreeDiskSpace);
@@ -173,6 +177,65 @@ void Inter_v7::setupOpcodesGob() {
 
 void Inter_v7::o7_draw0x0C() {
 	WRITE_VAR(11, 0);
+}
+
+void Inter_v7::o7_keyFunc(OpFuncParams &params) {
+	int16 cmd = _vm->_game->_script->readInt16();
+
+	if (cmd >= 0)
+		_vm->_draw->blitInvalidated();
+
+	handleBusyWait();
+
+	int16 key = 0;
+
+	switch (cmd) {
+	case 0:
+		_vm->_draw->blitCursor();
+		key = _vm->_game->_hotspots->check(0, 0);
+		storeKey(key);
+		break;
+
+	case -1:
+	case 1:
+		// FIXME This is a hack to fix an issue with "text" tool in Adibou2 paint game.
+		// keyFunc() is called twice in a loop before testing its return value.
+		// If the first keyFunc call catches the key event, the second call will reset
+		// the key buffer, and the loop continues.
+		// Strangely in the original game it seems that the event is always caught by the
+		// second keyFunc.
+		if (_vm->getGameType() == kGameTypeAdibou2 &&
+				(_vm->_game->_script->pos() == 18750 || _vm->_game->_script->pos() == 18955) &&
+				_vm->isCurrentTot("palette.tot"))
+			break;
+
+		key = _vm->_game->checkKeys(&_vm->_global->_inter_mouseX,
+				&_vm->_global->_inter_mouseY, &_vm->_game->_mouseButtons, 0);
+		storeKey(key);
+		break;
+
+	case -2:
+	case 2:
+		// Read keyboard state as a bitmask.
+		// cmd == -2 also calls storeKey; cmd == 2 does not.
+		_vm->_util->processInput(true);
+		key = _vm->_util->getKeyState();
+		WRITE_VAR(0, key);
+		_vm->_util->clearKeyBuf();
+		if (cmd == -2)
+			storeKey(key);
+		break;
+
+	default:
+		// For long delays, call updateVideos every 100ms
+		while (cmd > 100) {
+			_vm->_vidPlayer->updateVideos();
+			_vm->_util->longDelay(100);
+			cmd -= 100;
+		}
+		_vm->_util->longDelay(cmd);
+		break;
+	}
 }
 
 void Inter_v7::o7_loadCursor(OpFuncParams &params) {
@@ -559,7 +622,7 @@ void Inter_v7::o7_initScreen() {
 
 		// Comment the next line and uncomment the following ones to use the original pixel format (RGB555) for debugging purposes
 		_vm->setTrueColor(trueColor, false, nullptr);
-		// Graphics::PixelFormat format = Graphics::createPixelFormat<555>();
+		// Graphics::PixelFormat format(2, 5, 5, 5, 0, 10, 5, 0, 0);
 		// _vm->setTrueColor(trueColor, false, &format);
 	}
 
@@ -667,7 +730,8 @@ void Inter_v7::o7_playVmdOrMusic() {
 	props.startFrame = _vm->_game->_script->readValExpr();
 	props.lastFrame  = _vm->_game->_script->readValExpr();
 	props.breakKey   = _vm->_game->_script->readValExpr();
-	props.flags      = _vm->_game->_script->readValExpr();
+	// Original engine flags use 16bits, higher bits are ScummVM specific flags set elsewhere (kFlagScreenSurface)
+	props.flags      = (uint16)_vm->_game->_script->readValExpr();
 	props.palStart   = _vm->_game->_script->readValExpr();
 	props.palEnd     = _vm->_game->_script->readValExpr();
 	props.palCmd     = 1 << (props.flags & 0x3F);
@@ -688,6 +752,84 @@ void Inter_v7::o7_playVmdOrMusic() {
 			"paletteCmd %d (%d - %d), flags %X", file.c_str(),
 			props.x, props.y, props.startFrame, props.lastFrame,
 			props.palCmd, props.palStart, props.palEnd, props.flags);
+
+	if (props.flags & VideoPlayer::kFlagVideoSequence) {
+		// Video split into sequences described in a ".VMS" file alongside the ".VMD"
+		int32 command = props.lastFrame;
+		int32 sequenceId = props.startFrame;
+
+		_vm->_vidPlayer->evaluateFlags(props);
+		props.reuseSlotWitSameFilename = true;
+		int slot = _vm->_vidPlayer->openVideo(true, file, props);
+		if (slot < 0) {
+			WRITE_VAR(11, (uint32) -1);
+			return;
+		}
+
+		_vm->_vidPlayer->loadSequences(slot);
+
+		bool noSound = props.flags & 0x400;
+		if (noSound)
+			_vm->_vidPlayer->stopSound(slot);
+
+		int32 startFrame = 0;
+		int32 endFrame   = 0;
+		if (!_vm->_vidPlayer->findSequence(slot, sequenceId, startFrame, endFrame)) {
+			// Unknown sequence: fall back to frame 0
+			warning("Unknown sequence %d for video \"%s\" (using frame 0)", sequenceId, file.c_str());
+			props.startFrame = 0;
+			props.lastFrame  = 0;
+			WRITE_VAR(11, 0);
+		} else {
+			_vm->_vidPlayer->setAutoUpdate(slot, true);
+
+			if (command == 2) {
+				_vm->_vidPlayer->setAutoUpdate(slot, false);
+				_vm->_vidPlayer->stopSound(slot);
+			}
+
+			if (command == 1) {
+				// Only query the sequence frames
+				WRITE_VAR(11, endFrame - startFrame + 1);
+				WRITE_VAR(10, startFrame);
+			}
+
+			if (command > 0)
+				return;
+
+			if (command >= -1 || command == -3 || command == -5 || command == -6) {
+				_vm->_vidPlayer->seek(slot, startFrame);
+				if (noSound)
+					_vm->_vidPlayer->stopSound(slot); // Stop the sound again, as seek() restarts it
+			}
+
+			if (command == -5)
+				return;
+
+			if (command == -4)
+				props.startFrame = -1; // Continue from the current frame, up to the end of the sequence
+			else
+				props.startFrame = startFrame;
+
+			if (command < 0 && command != -3 && command != -6)
+				props.lastFrame = endFrame;  // Play the whole sequence
+			else
+				props.lastFrame = startFrame; // Only show the first frame
+
+			WRITE_VAR(11, endFrame - startFrame + 1);
+			WRITE_VAR(10, startFrame);
+		}
+
+		props.noBlock = false;
+		_vm->_vidPlayer->play(slot, props);
+
+		if (command > -3 && (command < 0 || noSound)) {
+			_vm->_vidPlayer->stopSound(slot);
+			_vm->_vidPlayer->setAutoUpdate(slot, false);
+		}
+
+		return;
+	}
 
 	bool close = false;
 	if (props.lastFrame == -1) {
@@ -769,13 +911,13 @@ void Inter_v7::o7_playVmdOrMusic() {
 			// if (video not in cache)
 			//   return;
 
-			props.noWaitSound = true;
-
 			props.lastFrame += 100;
 		}
 
 		if (props.lastFrame <= -20)
 			props.noBlock    = true;
+		else if (props.startFrame >= 0)
+			close = true;
 
 		props.slot = (-props.lastFrame) % 10;
 	}
@@ -785,13 +927,6 @@ void Inter_v7::o7_playVmdOrMusic() {
 
 	if (props.startFrame == -2)
 		props.noBlock    = true;
-
-	if ((props.slot == 1 && !(props.flags & VideoPlayer::kFlagNoVideo)) ||
-		startFrameCopy == -20) {
-		props.loop = true;
-		// TODO: one more mode is missing if start frame == -200
-		// In that case, the video is not closed at the end, but does not loop either
-	}
 
 	_vm->_vidPlayer->evaluateFlags(props);
 
@@ -806,13 +941,14 @@ void Inter_v7::o7_playVmdOrMusic() {
 		return;
 	}
 
-	if (_vm->_vidPlayer->getVideoBufferSize(slot) == 0 || !_vm->_vidPlayer->hasVideo(slot)) {
-		props.noBlock = true;
+	if ((props.slot == 1 && !(props.flags & VideoPlayer::kFlagNoVideo) && _vm->_vidPlayer->hasVideo(slot)) ||
+		startFrameCopy == -20) {
+		props.loop = true;
+		// TODO: one more mode is missing if start frame == -200
+		// In that case, the video is not closed at the end, but does not loop either
 	}
 
-	if (_vm->_vidPlayer->getSoundFlags() & 0x100) {
-		props.noWaitSound = true;
-	}
+	_vm->_vidPlayer->setAutoUpdate(slot, true);
 
 	if (props.startFrame == -2 || props.startFrame == -3) {
 		props.startFrame = 0;
@@ -831,14 +967,23 @@ void Inter_v7::o7_playVmdOrMusic() {
 
 }
 void Inter_v7::o7_setActiveCD() {
-	Common::String str0 = _vm->_game->_script->evalString();
-	Common::String str1 = _vm->_game->_script->evalString();
+	// Search for a "CD" directory containing a file matching a pattern, and mark it as the current CD directory (if found).
+	Common::String filePattern1 = _vm->_game->_script->evalString();
+	Common::String filePattern2 = _vm->_game->_script->evalString();
 
 	Common::ArchiveMemberDetailsList files;
-	SearchMan.listMatchingMembers(files, Common::Path(str0, '\\'));
+	SearchMan.listMatchingMembers(files, Common::Path(filePattern1, '\\'));
 	Common::Path savedCDpath = _currentCDPath;
 
-	for (Common::ArchiveMemberDetails file : files) {
+	for (const auto &file : files) {
+		if (!filePattern2.empty()) {
+			// If a second pattern is given, the searched directory must also contain a file matching it.
+			Common::Archive *cdDirArchive = SearchMan.getArchive(file.arcName);
+			Common::ArchiveMemberList cdDirFiles;
+			if (!cdDirArchive || cdDirArchive->listMatchingMembers(cdDirFiles, Common::Path(filePattern2, '\\')) == 0)
+				continue;
+		}
+
 		if (setCurrentCDPath(file.arcName)) {
 			debugC(5, kDebugFileIO, "o7_setActiveCD: %s -> %s", savedCDpath.toString().c_str(),  _currentCDPath.toString().c_str());
 			storeValue(1);
@@ -928,6 +1073,24 @@ void Inter_v7::o7_findNextFile() {
 
 	storeString(varIndex, type, file.getLastComponent().toString().c_str());
 	storeValue(file.empty() ? 0 : 1);
+}
+
+void Inter_v7::o7_getVmdCurrentFrameRect() {
+	int16 slot = _vm->_game->_script->readValExpr();
+
+	int16 x, y, width, height;
+	if (slot >= 0 && slot < 7 && _vm->_vidPlayer->slotIsOpen(slot) &&
+			_vm->_vidPlayer->getFrameCoords(slot, _vm->_vidPlayer->getCurrentFrame(slot), x, y, width, height)) {
+		storeValue((uint32)x);                    // left
+		storeValue((uint32)(x + width - 1));      // right
+		storeValue((uint32)y);                    // top
+		storeValue((uint32)(y + height - 1));     // bottom
+	} else {
+		storeValue((uint32)-1);
+		storeValue((uint32)-1);
+		storeValue((uint32)-1);
+		storeValue((uint32)-1);
+	}
 }
 
 void Inter_v7::o7_getSystemProperty() {
@@ -1047,6 +1210,9 @@ void Inter_v7::o7_loadImage() {
 		warning("o7_loadImage(): Failed to load image \"%s\"", file.c_str());
 		return;
 	}
+
+	if (spriteIndex == Draw::kBackSurface)
+		_vm->_draw->dirtiedRect(spriteIndex, x, y, x + width - 1, y + height - 1);
 }
 
 void Inter_v7::o7_copyDataToClipboard() {
@@ -1570,12 +1736,11 @@ void Inter_v7::o7_printText(OpFuncParams &params) {
 		_vm->_draw->_transparency = 1;
 	}
 
-	// colMod is read from conf file (_off_=xxx).
-	// in Playtoons, it's not present in the conf file, thus always equal to the default value (0).
-	// Maybe used in ADIs...
-	//	if (!_vm->_draw->_transparency)
-	//		_vm->_draw->_backColor += colMod;
-	//	_vm->_draw->_frontColor += colMod;
+	int16 colorOffset = _vm->_draw->_colorOffset; // NB: _colorOffset is often 0, but set to 10 by o7_startAdi4Application
+	if (_vm->_draw->_transparency == 0 && (_vm->_draw->_backColor <= 255 - colorOffset))
+		_vm->_draw->_backColor += colorOffset;
+	if (_vm->_draw->_frontColor <= 255 - colorOffset)
+		_vm->_draw->_frontColor += colorOffset;
 
 	int16 oldTransparency = _vm->_draw->_transparency;
 	int i = 0;
@@ -1815,6 +1980,7 @@ void Inter_v7::o7_checkData(OpFuncParams &params) {
 						break;
 					}
 				}
+				delete stream;
 			}
 		} else if (indexAppli >= 0 && (size_t) indexAppli <= installedApplications.size()) {
 			// Already installed appli, find its directory and set it as "current CD" path
@@ -1841,6 +2007,17 @@ void Inter_v7::o7_checkData(OpFuncParams &params) {
 		size = _vm->_dataIO->fileSize(file);
 		if (size == -1)
 			warning("File \"%s\" not found", file.c_str());
+		else if (_vm->getGameType() == kGameTypeAdi4 && file.matchString("DISC?", true)) {
+			// WORKAROUND: In some Adi4 applications (e.g. "Anglais"), the script use a flag file "DISC1", "DISC2", etc. to check which disc is currently inserted.
+			// If the found file is in a directory other than the current CD path, pretend it is not there.
+			Common::ArchiveMemberDetailsList matchingFiles;
+			SearchMan.listMatchingMembers(matchingFiles, file.c_str());
+			if (!matchingFiles.empty() && !matchingFiles.front().arcName.equalsIgnoreCase(_currentCDPath.baseName())) {
+				debugC(2, kDebugFileIO, "o7_checkData: file \"%s\" is not in current CD path \"%s\", pretending it does not exist", file.c_str(), _currentCDPath.toString().c_str());
+				WRITE_VAR(16, -1);
+				return;
+			}
+		}
 
 	} else if (mode == SaveLoad::kSaveModeSave)
 		size = _vm->_saveLoad->getSize(file.c_str());
@@ -2253,14 +2430,14 @@ void Inter_v7::o7_startAdi4Application(OpGobParams &params) {
 		warning("o7_startAdi4Application: c = 0 case stub");
 	} else {
 		Common::String appliStkFile = "ADI" + appliAbbreviation + ".STK";
-		_vm->_dataIO->openArchive(appliStkFile, false);
+		_vm->_dataIO->openArchive(appliStkFile, true);
 
 		Common::String appliIntroTotFile = appliAbbreviation + "INTRO";
 		_vm->_draw->_colorOffset = 10;
 		_vm->_game->totSub(1, appliIntroTotFile);
 		_vm->_draw->_colorOffset = 0;
 
-		_vm->_dataIO->closeArchive(false);
+		_vm->_dataIO->closeArchive(true);
 	}
 
 	_adi4CurrentSectionInAppChildData = 0;
@@ -2330,6 +2507,153 @@ void Inter_v7::o7_gob0x201(OpGobParams &params) {
 	uint16 varIndex = _vm->_game->_script->readUint16();
 
 	WRITE_VAR(varIndex, 1);
+}
+
+enum CalcOp {
+	kCalcAdd       = 1,
+	kCalcSubtract  = 2,
+	kCalcDivide    = 3,
+	kCalcMultiply  = 4,
+	kCalcInverse   = 5,
+	kCalcSquare    = 6,
+	kCalcSqrt      = 7,
+	kCalcPower     = 8,
+	kCalcExp       = 9,
+	kCalcSin       = 10,
+	kCalcTan       = 11,
+	kCalcAcos      = 12,
+	kCalcAsin      = 13,
+	kCalcLn        = 14
+};
+
+enum CalcError {
+	kCalcErrNone       = 0,
+	kCalcErrInf        = 2,
+	kCalcErrNaN        = 3,
+	kCalcErrDomain     = 4,
+	kCalcErrDivByZero  = 5,
+	kCalcErrFPU        = 6
+};
+
+void Inter_v7::o7_calculator(OpGobParams &params) {
+	// Calculator opcode, used by the Adi4 calculator tool.
+
+	uint16 operandAAndResultVarIndex = _vm->_game->_script->readUint16();
+	uint16 operandBVarIndex = _vm->_game->_script->readUint16();
+	uint16 operationVarIndex = _vm->_game->_script->readUint16();
+	int operation = VAR(operationVarIndex);
+
+	const char *strA = _vm->_inter->_variables->getAddressVarString(operandAAndResultVarIndex);
+	const char *strB = _vm->_inter->_variables->getAddressVarString(operandBVarIndex);
+	double a = atof(strA);
+	double b = atof(strB);
+	double result = 0.0;
+	int errorCode = kCalcErrNone;
+
+	switch (operation) {
+	case kCalcAdd:
+		result = a + b;
+		break;
+
+	case kCalcSubtract:
+		result = a - b;
+		break;
+
+	case kCalcDivide:
+		if (b == 0.0)
+			errorCode = kCalcErrDivByZero;
+		else
+			result = a / b;
+		break;
+
+	case kCalcMultiply:
+		result = a * b;
+		break;
+
+	case kCalcInverse:
+		if (b == 0.0)
+			errorCode = kCalcErrDivByZero;
+		else
+			result = 1.0 / b;
+		break;
+
+	case kCalcSquare:
+		result = pow(b, 2.0);
+		break;
+
+	case kCalcSqrt:
+		if (b < 0.0)
+			errorCode = kCalcErrDomain;
+		else
+			result = sqrt(b);
+		break;
+
+	case kCalcPower:
+		if (a == 0.0 && b == 0.0)
+			result = 1.0;
+		else
+			result = pow(a, b);
+		break;
+
+	case kCalcExp:
+		result = exp(b);
+		break;
+
+	case kCalcSin:
+		result = sin(b);
+		break;
+
+	case kCalcTan:
+		if (sin(b) == 0.0)
+			errorCode = kCalcErrDomain;
+		else
+			result = tan(b);
+		break;
+
+	case kCalcAcos:
+		if (b < 0.0 || b > 1.0)
+			errorCode = kCalcErrDomain;
+		else
+			result = acos(b);
+		break;
+
+	case kCalcAsin:
+		if (b < 0.0 || b > 1.0)
+			errorCode = kCalcErrDomain;
+		else
+			result = asin(b);
+		break;
+
+	case kCalcLn:
+		result = log(b);
+		break;
+
+	default:
+		warning("o7_calculator: unknown operation %d", operation);
+		break;
+	}
+
+	if (errorCode == kCalcErrNone) {
+		// Check for overflow/special values in the formatted result
+		Common::String resultFormatted = Common::String::format("%-12g", result);
+		if (resultFormatted.contains("nan") || resultFormatted.contains("NAN")) {
+			errorCode = kCalcErrNaN;
+			result = 0.0;
+		} else if (resultFormatted.contains("inf") || resultFormatted.contains("INF")) {
+			errorCode = kCalcErrInf;
+			result = 0.0;
+		}
+	}
+
+	uint8 *resultData = _vm->_inter->_variables->getAddressVar8(operandAAndResultVarIndex);
+	if (errorCode != kCalcErrNone) {
+		// Error: write empty string + error code in second byte
+		resultData[0] = '\0';
+		resultData[1] = (uint8)errorCode;
+	} else {
+		Common::String formatted = Common::String::format("%-12g", result);
+		WRITE_VAR_STR(operandAAndResultVarIndex, formatted.c_str());
+	}
 }
 
 void Inter_v7::o7_getFreeDiskSpace(OpGobParams &params) {

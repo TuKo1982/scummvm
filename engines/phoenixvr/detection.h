@@ -34,6 +34,10 @@ enum PhoenixVRDebugChannels {
 	kDebugScript,
 };
 
+enum PhoenixVRGameFlag {
+	PHOENIXVR_V2 = (1 << 0),
+};
+
 extern const PlainGameDescriptor phoenixvrGames[];
 
 extern const ADGameDescription gameDescriptions[];
@@ -54,11 +58,11 @@ public:
 	}
 
 	const char *getEngineName() const override {
-		return "PhoenixVR";
+		return "Phoenix VR";
 	}
 
 	const char *getOriginalCopyright() const override {
-		return "PhoenixVR (C)";
+		return "PhoenixVR (C) DreamCatcher Interactive";
 	}
 
 	const DebugChannelDef *getDebugChannels() const override {

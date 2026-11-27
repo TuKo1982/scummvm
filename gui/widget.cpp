@@ -99,7 +99,8 @@ void Widget::draw() {
 	if (!isVisible() || !_boss->isVisible())
 		return;
 
-	if (_needsRedraw) {
+	bool needsRedraw = _needsRedraw;
+	if (needsRedraw) {
 		int oldX = _x, oldY = _y;
 
 		// Account for our relative position in the dialog
@@ -108,36 +109,14 @@ void Widget::draw() {
 
 		Common::Rect activeRect = g_gui.theme()->getClipRect();
 		Common::Rect clip = _boss->getClipRect().findIntersectingRect(activeRect);
-		oldClip = g_gui.theme()->swapClipRect(clip);
-
 		if (g_gui.useRTL()) {
 			_x = g_system->getOverlayWidth() - _x - _w;
-
 			clip.moveTo(_x, clip.top);
-			g_gui.theme()->swapClipRect(clip);
 		}
-
-		// Draw border
-		if (_flags & WIDGET_BORDER) {
-			g_gui.theme()->drawWidgetBackground(Common::Rect(_x, _y, _x + _w, _y + _h),
-			                                    ThemeEngine::kWidgetBackgroundBorder);
-			_x += 4;
-			_y += 4;
-			_w -= 8;
-			_h -= 8;
-		}
+		oldClip = g_gui.theme()->swapClipRect(clip);
 
 		// Now perform the actual widget draw
 		drawWidget();
-
-
-		// Restore x/y
-		if (_flags & WIDGET_BORDER) {
-			_x -= 4;
-			_y -= 4;
-			_w += 8;
-			_h += 8;
-		}
 
 		_x = oldX;
 		_y = oldY;
@@ -151,7 +130,7 @@ void Widget::draw() {
 		w->draw();
 		w = w->_next;
 	}
-	if (!oldClip.isEmpty()) {
+	if (needsRedraw) {
 		g_gui.theme()->swapClipRect(oldClip);
 	}
 }
@@ -213,7 +192,8 @@ bool Widget::isEnabled() const {
 }
 
 void Widget::setVisible(bool e) {
-	if (!(_flags & WIDGET_INVISIBLE) != e) {
+	bool currentlyVisible = !(_flags & WIDGET_INVISIBLE);
+	if (currentlyVisible != e) {
 		if (e) {
 			clearFlags(WIDGET_INVISIBLE);
 			markAsDirty();
@@ -291,6 +271,64 @@ void Widget::read(const Common::U32String &str) {
 			return;
 		ttsMan->say(str);
 	}
+}
+
+void Widget::readDescription() {
+	Common::U32String description = getSpokenDescription();
+	if (!description.empty())
+		read(description);
+}
+
+Common::U32String Widget::findTextBeside(bool before) const {
+	// Look among the widgets sharing this widget's parent for text on the
+	// same row, that is spanning this widget's vertical centre, and keep the
+	// nearest one on the wanted side. Positions are in the parent's
+	// coordinates, which RTL layouts mirror when drawn, so "before" holds
+	// there too.
+	const int centre = _y + _h / 2;
+	const Widget *best = nullptr;
+	Common::U32String bestText;
+
+	for (const Widget *w = _boss->_firstWidget; w; w = w->_next) {
+		if (w == this || !w->isVisible())
+			continue;
+		if (centre < w->_y || centre >= w->_y + w->_h)
+			continue;
+		if (before ? (w->_x >= _x) : (w->_x <= _x))
+			continue;
+		if (best && (before ? (w->_x <= best->_x) : (w->_x >= best->_x)))
+			continue;
+
+		Common::U32String text;
+		if (w->_type == kStaticTextWidget)
+			text = static_cast<const StaticTextWidget *>(w)->getLabel();
+		else if (w->_type == kGraphicsWidget)
+			text = w->_tooltip;
+		else
+			continue;
+
+		if (text.empty())
+			continue;
+		best = w;
+		bestText = text;
+	}
+
+	return bestText;
+}
+
+Common::U32String Widget::findSpokenLabel() const {
+	return findTextBeside(true);
+}
+
+Common::U32String Widget::findSpokenValue() const {
+	return findTextBeside(false);
+}
+
+Common::U32String Widget::findSpokenName(const Common::U32String &kind) const {
+	const Common::U32String label = findSpokenLabel();
+	if (!label.empty())
+		return label;
+	return _tooltip.empty() ? kind : _tooltip;
 }
 
 #pragma mark -
@@ -387,7 +425,7 @@ ButtonWidget::ButtonWidget(GuiObject *boss, int x, int y, int w, int h, bool sca
 		_lowresHotkey = hotkey;
 	}
 
-	setFlags(WIDGET_ENABLED/* | WIDGET_BORDER*/ | WIDGET_CLEARBG);
+	setFlags(WIDGET_ENABLED | WIDGET_CLEARBG);
 	_type = kButtonWidget;
 }
 
@@ -409,7 +447,7 @@ ButtonWidget::ButtonWidget(GuiObject *boss, const Common::String &name, const Co
 		_lowresHotkey = hotkey;
 	}
 
-	setFlags(WIDGET_ENABLED/* | WIDGET_BORDER*/ | WIDGET_CLEARBG);
+	setFlags(WIDGET_ENABLED | WIDGET_CLEARBG);
 	_type = kButtonWidget;
 }
 
@@ -435,6 +473,23 @@ void ButtonWidget::handleMouseDown(int x, int y, int button, int clickCount) {
 
 void ButtonWidget::drawWidget() {
 	g_gui.theme()->drawButton(Common::Rect(_x, _y, _x + _w, _y + _h), getLabel(), _state, getFlags());
+}
+
+/**
+ * Name a widget for text-to-speech by its label, as hovering it reads, or by
+ * its tooltip when it has none, as for picture buttons. Name the kind of
+ * control only when there is neither, so that an unlabelled widget is still
+ * audible.
+ */
+static Common::U32String spokenName(const Common::U32String &label, const Common::U32String &tooltip, const Common::U32String &kind) {
+	if (!label.empty())
+		return label;
+	return tooltip.empty() ? kind : tooltip;
+}
+
+Common::U32String ButtonWidget::getSpokenDescription() const {
+	// I18N: Spoken by text-to-speech to name an unlabelled button
+	return spokenName(_label, _tooltip, _("button"));
 }
 
 void ButtonWidget::setLabel(const Common::U32String &label) {
@@ -466,7 +521,7 @@ ButtonWidget *addClearButton(GuiObject *boss, const Common::String &name, uint32
 			button = new PicButtonWidget(boss, name, _("Clear value"), cmd);
 		else
 			button = new PicButtonWidget(boss, x, y, w, h, scale, _("Clear value"), cmd);
-		((PicButtonWidget *)button)->setGfxFromTheme(ThemeEngine::kImageEraser, kPicButtonStateEnabled, false);
+		((PicButtonWidget *)button)->setGfxFromTheme(ThemeEngine::kImageEraser);
 	} else
 #endif
 		if (!name.empty())
@@ -605,32 +660,11 @@ void DropdownButtonWidget::drawWidget() {
 
 #pragma mark -
 
-const Graphics::ManagedSurface *scaleGfx(const Graphics::ManagedSurface *gfx, int w, int h, bool filtering) {
-	int nw = w, nh = h;
-
-	// Maintain aspect ratio
-	float xRatio = 1.0f * w / gfx->w;
-	float yRatio = 1.0f * h / gfx->h;
-
-	if (xRatio < yRatio)
-		nh = gfx->h * xRatio;
-	else
-		nw = gfx->w * yRatio;
-
-	if (nw == gfx->w && nh == gfx->h)
-		return gfx;
-
-	w = nw;
-	h = nh;
-
-	return gfx->scale(w, h, filtering);
-}
-
 PicButtonWidget::PicButtonWidget(GuiObject *boss, int x, int y, int w, int h, bool scale, const Common::U32String &tooltip, uint32 cmd, uint8 hotkey)
 	: ButtonWidget(boss, x, y, w, h, scale, Common::U32String(), tooltip, cmd, hotkey),
-	  _showButton(true), _gfx{} {
+	  _showButton(true) {
 	Common::fill(_alphaType, _alphaType + ARRAYSIZE(_alphaType), Graphics::ALPHA_OPAQUE);
-	setFlags(WIDGET_ENABLED/* | WIDGET_BORDER*/ | WIDGET_CLEARBG);
+	setFlags(WIDGET_ENABLED | WIDGET_CLEARBG);
 	_type = kButtonWidget;
 }
 
@@ -640,21 +674,17 @@ PicButtonWidget::PicButtonWidget(GuiObject *boss, int x, int y, int w, int h, co
 
 PicButtonWidget::PicButtonWidget(GuiObject *boss, const Common::String &name, const Common::U32String &tooltip, uint32 cmd, uint8 hotkey)
 	: ButtonWidget(boss, name, Common::U32String(), tooltip, cmd, hotkey),
-	  _showButton(true), _gfx{} {
+	  _showButton(true) {
 	Common::fill(_alphaType, _alphaType + ARRAYSIZE(_alphaType), Graphics::ALPHA_OPAQUE);
-	setFlags(WIDGET_ENABLED/* | WIDGET_BORDER*/ | WIDGET_CLEARBG);
+	setFlags(WIDGET_ENABLED | WIDGET_CLEARBG);
 	_type = kButtonWidget;
 }
 
 PicButtonWidget::~PicButtonWidget() {
-	for (int i = 0; i < kPicButtonStateMax + 1; i++) {
-		delete _gfx[i];
-	}
 }
 
-void PicButtonWidget::setGfx(const Graphics::ManagedSurface *gfx, int statenum, bool scale) {
-	delete _gfx[statenum];
-	_gfx[statenum] = nullptr;
+void PicButtonWidget::setGfx(Common::SharedPtr<Graphics::ManagedSurface> &gfx, int statenum) {
+	_gfx[statenum].reset();
 
 	if (!gfx || !gfx->getPixels())
 		return;
@@ -663,14 +693,7 @@ void PicButtonWidget::setGfx(const Graphics::ManagedSurface *gfx, int statenum, 
 		return;
 
 	_alphaType[statenum] = gfx->detectAlpha();
-
-	float sf = g_gui.getScaleFactor();
-	if (scale && sf != 1.0) {
-		_gfx[statenum] = gfx->scale(gfx->w * sf, gfx->h * sf, false);
-	} else {
-		_gfx[statenum] = new Graphics::ManagedSurface();
-		_gfx[statenum]->copyFrom(*gfx);
-	}
+	_gfx[statenum] = gfx;
 }
 
 void PicButtonWidget::setGfx(const Graphics::Surface *gfx, int statenum, bool scale) {
@@ -679,23 +702,31 @@ void PicButtonWidget::setGfx(const Graphics::Surface *gfx, int statenum, bool sc
 		return;
 	}
 
-	Graphics::ManagedSurface *tmpGfx = new Graphics::ManagedSurface();
-	tmpGfx->copyFrom(*gfx);
-	setGfx(tmpGfx, statenum, scale);
-	delete tmpGfx;
+	Common::SharedPtr<Graphics::ManagedSurface> tmpGfx(new Graphics::ManagedSurface());
+
+	float sf = g_gui.getScaleFactor();
+	if (scale && sf != 1.0) {
+		Graphics::Surface *scaled = gfx->scale(gfx->w * sf, gfx->h * sf, false);
+		tmpGfx->copyFrom(*scaled);
+		scaled->free();
+		delete scaled;
+	} else {
+		tmpGfx->copyFrom(*gfx);
+	}
+
+	setGfx(tmpGfx, statenum);
 }
 
-void PicButtonWidget::setGfxFromTheme(const char *name, int statenum, bool scale) {
-	const Graphics::ManagedSurface *gfx = g_gui.theme()->getImageSurface(name);
+void PicButtonWidget::setGfxFromTheme(const char *name, int statenum) {
+	Common::SharedPtr<Graphics::ManagedSurface> gfx = g_gui.theme()->getImageSurface(name);
 
-	setGfx(gfx, statenum, scale);
+	setGfx(gfx, statenum);
 
 	return;
 }
 
 void PicButtonWidget::setGfx(int w, int h, int r, int g, int b, int statenum) {
-	delete _gfx[statenum];
-	_gfx[statenum] = nullptr;
+	_gfx[statenum].reset();
 
 	if (!isVisible() || !_boss->isVisible())
 		return;
@@ -707,7 +738,7 @@ void PicButtonWidget::setGfx(int w, int h, int r, int g, int b, int statenum) {
 
 	const Graphics::PixelFormat &requiredFormat = g_gui.theme()->getPixelFormat();
 
-	_gfx[statenum] = new Graphics::ManagedSurface();
+	_gfx[statenum].reset(new Graphics::ManagedSurface());
 	_gfx[statenum]->create(w, h, requiredFormat);
 	_gfx[statenum]->fillRect(Common::Rect(0, 0, w, h), _gfx[statenum]->format.RGBToColor(r, g, b));
 	_alphaType[statenum] = Graphics::ALPHA_OPAQUE;
@@ -717,7 +748,7 @@ void PicButtonWidget::drawWidget() {
 	if (_showButton)
 		g_gui.theme()->drawButton(Common::Rect(_x, _y, _x + _w, _y + _h), Common::U32String(), _state, getFlags());
 
-	Graphics::ManagedSurface *gfx;
+	Common::SharedPtr<Graphics::ManagedSurface> gfx;
 	Graphics::AlphaType alphaType;
 
 	if (_state == ThemeEngine::kStateHighlight) {
@@ -777,7 +808,6 @@ void CheckboxWidget::handleMouseUp(int x, int y, int button, int clickCount) {
 void CheckboxWidget::setState(bool state) {
 	if (_state != state) {
 		_state = state;
-		//_flags ^= WIDGET_INV_BORDER;
 		markAsDirty();
 	}
 	sendCommand(_cmd, _state);
@@ -789,6 +819,14 @@ void CheckboxWidget::setOverride(bool enable) {
 
 void CheckboxWidget::drawWidget() {
 	g_gui.theme()->drawCheckbox(Common::Rect(_x, _y, _x + _w, _y + _h), _spacing, getLabel(), _state, Widget::_state, _overrideText, (g_gui.useRTL() && _useRTL));
+}
+
+Common::U32String CheckboxWidget::getSpokenDescription() const {
+	// I18N: Spoken by text-to-speech to name an unlabelled checkbox
+	const Common::U32String name = spokenName(_label, _tooltip, _("checkbox"));
+	// I18N: Spoken by text-to-speech for the state of a checkbox
+	const Common::U32String state = _state ? _("checked") : _("not checked");
+	return name + Common::U32String(", ") + state;
 }
 
 #pragma mark -
@@ -857,7 +895,6 @@ void RadiobuttonWidget::setState(bool state, bool setGroup) {
 
 	if (_state != state) {
 		_state = state;
-		//_flags ^= WIDGET_INV_BORDER;
 		markAsDirty();
 	}
 	sendCommand(_cmd, _state);
@@ -867,12 +904,21 @@ void RadiobuttonWidget::drawWidget() {
 	g_gui.theme()->drawRadiobutton(Common::Rect(_x, _y, _x + _w, _y + _h), _spacing, getLabel(), _state, Widget::_state, (g_gui.useRTL() && _useRTL));
 }
 
+Common::U32String RadiobuttonWidget::getSpokenDescription() const {
+	// I18N: Spoken by text-to-speech to name an unlabelled radio button
+	const Common::U32String name = spokenName(_label, _tooltip, _("radio button"));
+	// I18N: Spoken by text-to-speech for the state of a radio button
+	const Common::U32String state = _state ? _("selected") : _("not selected");
+	return name + Common::U32String(", ") + state;
+}
+
 #pragma mark -
 
 SliderWidget::SliderWidget(GuiObject *boss, int x, int y, int w, int h, bool scale, const Common::U32String &tooltip, uint32 cmd)
 	: Widget(boss, x, y, w, h, scale, tooltip), CommandSender(boss),
 	  _cmd(cmd), _value(0), _oldValue(0), _valueMin(0), _valueMax(100), _isDragging(false), _labelWidth(0) {
-	setFlags(WIDGET_ENABLED | WIDGET_TRACK_MOUSE | WIDGET_CLEARBG);
+	// WIDGET_HOOK_DRAG: prevent hooking by a container as we need drag for ourselves
+	setFlags(WIDGET_ENABLED | WIDGET_TRACK_MOUSE | WIDGET_CLEARBG | WIDGET_HOOK_DRAG);
 	_type = kSliderWidget;
 }
 
@@ -883,7 +929,8 @@ SliderWidget::SliderWidget(GuiObject *boss, int x, int y, int w, int h, const Co
 SliderWidget::SliderWidget(GuiObject *boss, const Common::String &name, const Common::U32String &tooltip, uint32 cmd)
 	: Widget(boss, name, tooltip), CommandSender(boss),
 	  _cmd(cmd), _value(0), _oldValue(0), _valueMin(0), _valueMax(100), _isDragging(false), _labelWidth(0) {
-	setFlags(WIDGET_ENABLED | WIDGET_TRACK_MOUSE | WIDGET_CLEARBG);
+	// WIDGET_HOOK_DRAG: prevent hooking by a container as we need drag for ourselves
+	setFlags(WIDGET_ENABLED | WIDGET_TRACK_MOUSE | WIDGET_CLEARBG | WIDGET_HOOK_DRAG);
 	_type = kSliderWidget;
 }
 
@@ -943,6 +990,18 @@ void SliderWidget::drawWidget() {
 	g_gui.theme()->drawSlider(r1, valueToBarWidth(_value), _state, (g_gui.useRTL() && _useRTL));
 }
 
+Common::U32String SliderWidget::getSpokenDescription() const {
+	// Sliders are labelled by the text before them. Follow the name with the
+	// value as shown after the slider, such as a percentage, or failing
+	// that, the slider's own value.
+	// I18N: Spoken by text-to-speech to name an unlabelled slider
+	const Common::U32String name = findSpokenName(_("slider"));
+	Common::U32String value = findSpokenValue();
+	if (value.empty())
+		value = Common::U32String(Common::String::format("%d", _value));
+	return name + Common::U32String(", ") + value;
+}
+
 int SliderWidget::valueToBarWidth(int value) {
 	value = CLIP(value, _valueMin, _valueMax);
 	return (_w * (value - _valueMin) / (_valueMax - _valueMin));
@@ -960,7 +1019,7 @@ int SliderWidget::posToValue(int pos) {
 #pragma mark -
 
 GraphicsWidget::GraphicsWidget(GuiObject *boss, int x, int y, int w, int h, bool scale, const Common::U32String &tooltip)
-	: Widget(boss, x, y, w, h, scale, tooltip), _gfx(nullptr), _alphaType(Graphics::ALPHA_OPAQUE) {
+	: Widget(boss, x, y, w, h, scale, tooltip), _alphaType(Graphics::ALPHA_OPAQUE) {
 	setFlags(WIDGET_ENABLED | WIDGET_CLEARBG);
 	_type = kGraphicsWidget;
 }
@@ -970,18 +1029,16 @@ GraphicsWidget::GraphicsWidget(GuiObject *boss, int x, int y, int w, int h, cons
 }
 
 GraphicsWidget::GraphicsWidget(GuiObject *boss, const Common::String &name, const Common::U32String &tooltip)
-	: Widget(boss, name, tooltip), _gfx(nullptr), _alphaType(Graphics::ALPHA_OPAQUE) {
+	: Widget(boss, name, tooltip), _alphaType(Graphics::ALPHA_OPAQUE) {
 	setFlags(WIDGET_ENABLED | WIDGET_CLEARBG);
 	_type = kGraphicsWidget;
 }
 
 GraphicsWidget::~GraphicsWidget() {
-	delete _gfx;
 }
 
-void GraphicsWidget::setGfx(const Graphics::ManagedSurface *gfx, bool scale) {
-	delete _gfx;
-	_gfx = nullptr;
+void GraphicsWidget::setGfx(Common::SharedPtr<Graphics::ManagedSurface> &gfx) {
+	_gfx.reset();
 
 	if (!gfx || !gfx->getPixels())
 		return;
@@ -989,23 +1046,11 @@ void GraphicsWidget::setGfx(const Graphics::ManagedSurface *gfx, bool scale) {
 	if (!isVisible())
 		return;
 
-	float sf = g_gui.getScaleFactor();
-	if (scale && sf != 1.0) {
-		_w = gfx->w * sf;
-		_h = gfx->h * sf;
-	} else {
-		_w = gfx->w;
-		_h = gfx->h;
-	}
+	_w = gfx->w;
+	_h = gfx->h;
 
 	_alphaType = gfx->detectAlpha();
-
-	if ((_w != gfx->w || _h != gfx->h) && _w && _h) {
-		_gfx = gfx->scale(_w, _h, false);
-	} else {
-		_gfx = new Graphics::ManagedSurface();
-		_gfx->copyFrom(*gfx);
-	}
+	_gfx = gfx;
 }
 
 void GraphicsWidget::setGfx(const Graphics::Surface *gfx, bool scale) {
@@ -1014,15 +1059,23 @@ void GraphicsWidget::setGfx(const Graphics::Surface *gfx, bool scale) {
 		return;
 	}
 
-	Graphics::ManagedSurface *tmpGfx = new Graphics::ManagedSurface();
-	tmpGfx->copyFrom(*gfx);
-	setGfx(tmpGfx, scale);
-	delete tmpGfx;
+	Common::SharedPtr<Graphics::ManagedSurface> tmpGfx(new Graphics::ManagedSurface());
+
+	float sf = g_gui.getScaleFactor();
+	if (scale && sf != 1.0) {
+		Graphics::Surface *scaled = gfx->scale(gfx->w * sf, gfx->h * sf, false);
+		tmpGfx->copyFrom(*scaled);
+		scaled->free();
+		delete scaled;
+	} else {
+		tmpGfx->copyFrom(*gfx);
+	}
+
+	setGfx(tmpGfx);
 }
 
 void GraphicsWidget::setGfx(int w, int h, int r, int g, int b) {
-	delete _gfx;
-	_gfx = nullptr;
+	_gfx.reset();
 
 	if (!isVisible())
 		return;
@@ -1034,16 +1087,16 @@ void GraphicsWidget::setGfx(int w, int h, int r, int g, int b) {
 
 	const Graphics::PixelFormat &requiredFormat = g_gui.theme()->getPixelFormat();
 
-	_gfx = new Graphics::ManagedSurface();
+	_gfx.reset(new Graphics::ManagedSurface());
 	_gfx->create(w, h, requiredFormat);
 	_gfx->fillRect(Common::Rect(0, 0, w, h), _gfx->format.RGBToColor(r, g, b));
 	_alphaType = Graphics::ALPHA_OPAQUE;
 }
 
 void GraphicsWidget::setGfxFromTheme(const char *name) {
-	const Graphics::ManagedSurface *gfx = g_gui.theme()->getImageSurface(name);
+	Common::SharedPtr<Graphics::ManagedSurface> gfx = g_gui.theme()->getImageSurface(name);
 
-	setGfx(gfx, false);
+	setGfx(gfx);
 }
 
 void GraphicsWidget::drawWidget() {
@@ -1140,6 +1193,12 @@ void OptionsContainerWidget::reflowLayout() {
 		w = w->next();
 	}
 	_h = maxY - minY;
+}
+
+Common::Rect OptionsContainerWidget::getClipRect() const {
+	// Use boss clipping rectangle to avoid drawing issues on checkboxes
+	// which stick out of their rectangle due to their bevel.
+	return _boss->getClipRect();
 }
 
 bool OptionsContainerWidget::containsWidget(Widget *widget) const {

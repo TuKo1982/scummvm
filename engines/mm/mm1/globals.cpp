@@ -24,8 +24,8 @@
 #include "graphics/fonts/ttf.h"
 #include "image/bmp.h"
 #include "mm/mm1/globals.h"
+#include "mm/mm1/views_enh/game_frame.h"
 #include "mm/mm1/mm1.h"
-#include "mm/shared/utils/strings.h"
 #include "graphics/fontman.h"
 
 namespace MM {
@@ -40,6 +40,7 @@ Globals::Globals() {
 
 Globals::~Globals() {
 	delete _monsters;
+	delete _suggestedNames;
 	g_globals = nullptr;
 }
 
@@ -57,13 +58,10 @@ void Globals::createBlankButton() {
 bool Globals::load(bool isEnhanced) {
 	// Initialise engine data for the game
 	Common::U32String errMsg;
-	if (!Common::load_engine_data("mm.dat", "mm1", 1, 0, errMsg)) {
+	if (!Common::load_engine_data("mm.dat", "mm1", 1, 1, errMsg)) {
 		GUIErrorMessage(errMsg);
 		return false;
 	}
-
-	if (!_strings.load("strings_en.yml"))
-		return false;
 
 	if (!_font.load("font.bmp"))
 		return false;
@@ -98,6 +96,8 @@ bool Globals::load(bool isEnhanced) {
 			}
 		}
 
+		ViewsEnh::decorateGameFrame(_gameBackground);
+
 		_symbols.load();
 
 		{
@@ -125,34 +125,6 @@ bool Globals::load(bool isEnhanced) {
 	}
 
 	return true;
-}
-
-Common::String Globals::operator[](const Common::String &name) const {
-	bool isMapStr = name.hasPrefix("maps.map");
-
-	if (g_engine->isEnhanced()) {
-		if (isMapStr) {
-			// Map strings support having alternate versions in Enhanced version
-			Common::String altName = Common::String::format("maps.emap%s",
-				name.c_str() + 8);
-			if (_strings.contains(altName))
-				return _strings[altName];
-		}
-
-		if (name.hasPrefix("dialogs.")) {
-			Common::String altName = Common::String::format("enh%s", name.c_str());
-			if (_strings.contains(altName))
-				return _strings[altName];
-		}
-	}
-
-	assert(_strings.contains(name));
-	Common::String result = _strings[name];
-
-	if (g_engine->isEnhanced() && name.hasPrefix("maps."))
-		result = searchAndReplace(result, "\n", " ");
-
-	return result;
 }
 
 void Globals::synchronize(Common::Serializer &s) {

@@ -2,10 +2,8 @@ ScummVM Team
 ************
   Project Leaders
   ---------------
-     Pawel Kolodziejski
-     Eugene Sandulenko
-     Einar Johan T. Somaaen
-     Lothar Serra Mari
+     Eugene Sandulenko              - Project Leader
+     Lothar Serra Mari              - Project Co-Leader and Admin
 
   PR Office
   ---------
@@ -98,6 +96,10 @@ ScummVM Team
     Alcachofa:
        Hermann Noll
 
+    ALG:
+       Filippos Karapetis
+       David Kment
+
     Asylum:
        Alex Bevilacqua
        Alex Fontoura
@@ -110,6 +112,7 @@ ScummVM Team
     Avalanche:
        Peter Bozso
        Arnaud Boutonne
+       Mohit Bankar
 
     awe:
        Gregory Montoir
@@ -130,6 +133,9 @@ ScummVM Team
        Peter Kohaut
        Eugene Sandulenko
 
+    Bolt:
+       Andrea Boscarino
+
     Buried:
        Matthew Hoops
 
@@ -143,6 +149,7 @@ ScummVM Team
        Paul Gilbert
 
     Chamber:
+       Ion Andrei Cristian
        Retro-Junk;
        Eugene Sandulenko
 
@@ -158,6 +165,12 @@ ScummVM Team
        Gregory Montoir                - (retired)
        Kari Salminen
        Eugene Sandulenko
+
+    Colony:
+       Gustavo Grieco
+
+    Comfy:
+       Andrea Boscarino
 
     Composer:
        Alyssa Milburn
@@ -201,6 +214,7 @@ ScummVM Team
     DM:
        Arnaud Boutonne
        Bendeguz Nagy
+       Mohit Bankar
 
     Draci:
        Denis Kasak
@@ -223,12 +237,22 @@ ScummVM Team
        Vladimir Menshakov
        Willem Jan Palenstijn
 
+    EEM:
+       Gustavo Grieco
+
     Efh:
        Arnaud Boutonne
 
+    Fool:
+       Scott Percival
+
     Freescape:
        Chris Allen                    - Sound engine programming
+       Dhruv                          - Render engine fixes
        Gustavo Grieco
+
+    Gamos:
+       Anton Yarcev
 
     Glk:
        Paul Gilbert
@@ -278,9 +302,18 @@ ScummVM Team
     Hades Challenge:
        Vladimir Serbinenko/Google
 
+    Harold:
+       Scorp
+
+    Harvester:
+       Alex Bevilacqua
+
     HDB:
        Eugene Sandulenko
        Nipun Garg                     - GSoC student
+
+    Hollywood:
+       Gustavo Grieco
 
     Hopkins:
        Arnaud Boutonne
@@ -301,6 +334,11 @@ ScummVM Team
        Pawel Kolodziejski
        Joost Peters
        Einar Johan T. Somaaen
+
+    Igor:
+       Gabriel Sanmartín             - engine implementation
+       Gregory Montoir                - original engine foundation & demo
+                                        support
 
     Illusions:
        Benjamin Haisch
@@ -343,7 +381,12 @@ ScummVM Team
        Paul Gilbert
        Arnaud Boutonne
 
+    Macs2:
+       Martin Gerhardy
+       Florian Mehm
+
     MacVenture:
+       Ion Andrei Cristian            - GSoC student
        Borja Lorente                  - GSoC student
 
     MADE:
@@ -390,6 +433,7 @@ ScummVM Team
 
     Nancy:
        Kaloyan Chehlarski
+       Filippos Karapetis
        Walter van Niftrik
 
     Neverhood:
@@ -405,12 +449,17 @@ ScummVM Team
     Pegasus:
        Matthew Hoops                  - (retired)
 
+    Pelrock:
+       Gabriel Sanmartín
+
     Petka:
        Andrei Prykhodko
        Eugene Sandulenko
 
     PhoenixVR:
        Vladimir Menshakov
+       Scorp                          - Dracula 1/2 and Messenger support,
+                                        Engine improvements
        Hermann Noll                   - Help with 3D VR projections
 
     Pink:
@@ -467,6 +516,7 @@ ScummVM Team
        Andrea Boscarino               - Digital iMUSE, SMUSH audio, GUI
        James Brown                    - (retired)
        Jonathan Gray                  - (retired)
+       Gustavo Grieco                 - Rebel Assault I & II
        Vincent Hamm                   - (retired)
        Max Horn                       - (retired)
        Travis Howell
@@ -601,6 +651,8 @@ ScummVM Team
        Matthew Duggan
        Matthew Jimenez
        Paul Robson                    - (Akalabeth)
+       Voyager Dragon                 - (U2 Patch)
+       Voyager Dragon                 - (U3 Patch)
        Daniel c. Wuerl                - (Nuvie)
        Eric Fry                       - (Nuvie)
        Jeremy Newman                  - (Nuvie)
@@ -634,6 +686,10 @@ ScummVM Team
 
     Watchmaker:
        Einar Johan Troan Somaen;
+
+    Wayne's World:
+       Arnaud Boutonne
+       Benjamin Haisch
 
     Wintermute:
        Gunnar Birke                   - Wintermute 3D
@@ -887,91 +943,149 @@ Other contributions
        Johannes Schickel              - (retired)
        Lothar Serra Mari
 
-  GUI Translations
-  ----------------
+  GUI Translations (with 10+ translations)
+  ----------------------------------------
      Thierry Crozat                 - Translation Lead
 
+    Arabic:
+       Malek Bellasfar
+
     Basque:
+       Josu Igoa
        Mikel Iturbe Urretxa
 
     Belarusian:
        Ivan Lukyanov
 
+    Belarusian (Taraškievica):
+       Kage
+
     Catalan:
+       Sergi Pérez Labernia
        Jordi Vilalta Prat
+       Xaviu
+
+    Chinese (Simplified Han script):
+       复予
+       Crane yang
+       Xiao Zheng
+       kane159
 
     Czech:
        Zbynik Schwarz
+       AsciiWolf
 
     Danish:
+       Bo Mortensen
        Steffen Nyeland
        scootergrisen
 
     Dutch:
        Ben Castricum
+       SecularSteve
 
     Finnish:
-       Linus Virtanen
-       Toni Saarela
        Timo Mikkolainen
+       Toni Saarela
+       Linus Virtanen
+       jepael
+       LINUX-SAUNA
 
     French:
        Thierry Crozat
+       dwa
        Purple T
 
     Galician:
        Santiago G. Sanz
 
+    Georgian:
+       NorwayFun
+
     German:
-       Simon Sawatzki
        Lothar Serra Mari
+       Simon Sawatzki
+       SecularSteve
 
     Greek:
-       Thanasis Antoniou
        Filippos Karapetis
+       Antoniou Thanasis
+
+    Hebrew:
+       Niv Baehr
+
+    Hindi:
+       Krish
+       Aditya Mohan
+       Aashwin Vaish
+       barryspacezero
 
     Hungarian:
        Alex Bevilacqua
        George Kormendi
+       Hovánszki Tamás
 
     Italian:
+       Walter Agazzi
        Matteo Angelino
        Paolo Bossi
-       Walter Agazzi
+
+    Japanese:
+       iplaysomegames101
+       VAN-Gluon
+
+    Korean:
+       Joohan Lee
+       Hoseok Seo
+       Won Star
+       papercutter0324
 
     Norwegian (Bokmaal):
+       Thomas Risan
        Einar Johan Somaaen
+       Stian Schultz
 
     Norwegian (Nynorsk):
        Einar Johan Somaaen
 
     Polish:
+       Pawel Kolodziejski
+       Eryk Michalak
        GrajPoPolsku.pl Team
+       SkiffPL
 
     Brazilian Portuguese:
-       ScummBR Team
        Marcel Souza Lemes
+       ScummBR Team
 
     Portuguese:
        Daniel Albano
 
     Russian:
        Eugene Sandulenko
+       iplaysomegames101
 
     Spanish:
        Tomas Maidagan
        Jordi Vilalta Prat
-       IlDucci
        Rodrigo Vegas Sanchez-Ferrero
+       IlDucci
 
     Swedish:
+       Henrik Andersson
        Hampus Flink
        Adrian Fruehwirth
        Daniel Nylander
+       Sebastian Rasmussen
+
+    Turkish:
+       Ahmet Furkan
+       mdenizdemirci
 
     Ukrainian:
        Lubomyr Lisen
        Eugene Sandulenko
+       iplaysomegames101
 
   Game Translations
   -----------------
@@ -980,15 +1094,21 @@ Other contributions
        Dan Serban                     - Soltys English translation
        Victor Gonzalez                - Soltys Spanish translation
        Alejandro Gomez de la Munoza   - Soltys Spanish translation
+       Alexander Klaus                - Soltys German translation
 
     CGE2:
        Arnaud Boutonne                - Sfinx English translation
        Thierry Crozat                 - Sfinx English translation
        Peter Bozso                    - Sfinx English translation editor
        Ryan Clark                     - Sfinx English translation editor
+       Alexander Klaus                - Sfinx German translation
 
     Drascula:
        Thierry Crozat                 - Improve French translation
+
+    Hollywood:
+       Nikos Daskos                   - Hollywood Monsters English
+                                        translation and translated graphics
 
     Mortevielle:
        Arnaud Boutonne                - First English translation, improve
@@ -1141,6 +1261,10 @@ Other contributions
 
   ResidualVM Contributors
   -----------------------
+    Project Leaders:
+       Pawel Kolodziejski
+       Einar Johan T. Somaaen
+
     Grim:
        Thomas Allen                   - Various engine code fixes and
                                         improvements
@@ -1318,4 +1442,7 @@ Special thanks to
 
    Ron Davis for releasing the sources and generously giving away the three
    chapters of God of Thunder.
+
+   David A. Smith for releasing the source code of The Colony, which our
+   engine is based on.
 

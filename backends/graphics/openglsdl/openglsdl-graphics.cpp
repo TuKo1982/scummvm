@@ -33,6 +33,7 @@
 #ifdef USE_OSD
 #include "common/translation.h"
 #endif
+#include "engines/engine.h"
 
 #if SDL_VERSION_ATLEAST(3, 0, 0)
 static void sdlGLDestroyContext(SDL_GLContext context) {
@@ -164,6 +165,8 @@ OpenGLSdlGraphicsManager::OpenGLSdlGraphicsManager(SdlEventSource *eventSource, 
 #endif
 
 	_vsync = ConfMan.getBool("vsync");
+
+	ConfMan.registerDefault("opengl_discrete_window_resolutions", false);
 
 	// Retrieve a list of working fullscreen modes
 	Common::Rect desktopRes = _window->getDesktopResolution();
@@ -354,7 +357,7 @@ void OpenGLSdlGraphicsManager::initSize(uint w, uint h, const Graphics::PixelFor
 		_graphicsScale = 2;
 	}
 
-	if (ConfMan.getBool("force_resize", Common::ConfigManager::kApplicationDomain)) {
+	if (ConfMan.getBool("dumper_force_resize", Common::ConfigManager::kApplicationDomain)) {
 		notifyResize(w, h);
 	}
 
@@ -413,15 +416,69 @@ void OpenGLSdlGraphicsManager::notifyResize(const int width, const int height) {
 	getWindowSizeFromSdl(&currentWidth, &currentHeight);
 	float dpiScale = _window->getSdlDpiScalingFactor();
 
-	if (ConfMan.getBool("force_resize", Common::ConfigManager::kApplicationDomain)) {
+	if (ConfMan.getBool("dumper_force_resize", Common::ConfigManager::kApplicationDomain)) {
 		currentWidth = width;
 		currentHeight = height;
 	}
 
+	if (dpiScale < 0.01f || dpiScale > 100.0f) {
+		warning("OpenGLSdlGraphicsManager::notifyResize: Unreasonable DPI scale factor %f, ignoring it", dpiScale);
+		dpiScale = 2.0f;
+	}
+
 	debug(3, "req: %d x %d  cur: %d x %d, scale: %f", width, height, currentWidth, currentHeight, dpiScale);
 
-	if (ConfMan.getBool("force_resize", Common::ConfigManager::kApplicationDomain)) {
+	if (ConfMan.getBool("dumper_force_resize", Common::ConfigManager::kApplicationDomain)) {
 		createOrUpdateWindow(currentWidth, currentHeight, 0);
+	}
+
+	const bool engineSupportsArbitraryResolutions = !g_engine ||
+#if defined(USE_OPENGL_GAME) || defined(USE_OPENGL_SHADERS)
+		(_renderer3d && g_engine->hasFeature(Engine::kSupportsArbitraryResolutions));
+#else
+		false;
+#endif
+	const bool isMaximized = _window->getWindowFlags() & SDL_WINDOW_MAXIMIZED;
+
+	if (!_wantsFullScreen && !isMaximized &&
+	    _lastRequestedWidth && _lastRequestedHeight &&
+	    !engineSupportsArbitraryResolutions &&
+	    ConfMan.getBool("opengl_discrete_window_resolutions")) {
+
+		const int discreteWidth  = (int)(_lastRequestedWidth  * _graphicsScale * dpiScale + 0.5f);
+		const int discreteHeight = (int)(_lastRequestedHeight * _graphicsScale * dpiScale + 0.5f);
+
+		int direction;
+		if (currentWidth > discreteWidth || currentHeight > discreteHeight) {
+			direction = +1;
+		} else if (currentWidth < discreteWidth || currentHeight < discreteHeight) {
+			direction = -1;
+		} else {
+			direction = 0;
+		}
+
+		if (direction != 0) {
+			_graphicsScale = MAX<int>(_graphicsScale + direction, 1);
+
+			// Since we overwrite a user resize here we reset its
+			// flag here. This makes enabling AR smoother because it
+			// will change the window size like in surface SDL.
+			_gotResize = false;
+
+			unlockWindowSize();
+
+			const int forcedWidth  = (int)(_lastRequestedWidth  * _graphicsScale * dpiScale + 0.5f);
+			const int forcedHeight = (int)(_lastRequestedHeight * _graphicsScale * dpiScale + 0.5f);
+
+			// Force recreate the window to interrupt the resize
+			_window->destroyWindow();
+			createOrUpdateWindow(forcedWidth, forcedHeight, _window->getWindowFlags());
+			if (!setupMode(_lastRequestedWidth * _graphicsScale, _lastRequestedHeight * _graphicsScale)) {
+				warning("OpenGLSdlGraphicsManager::notifyResize: Discrete resize failed ('%s')", SDL_GetError());
+				g_system->quit();
+			}
+			return;
+		}
 	}
 
 	handleResize(currentWidth, currentHeight);
@@ -433,9 +490,7 @@ void OpenGLSdlGraphicsManager::notifyResize(const int width, const int height) {
 
 		// Check if the ScummVM window is maximized and store the current
 		// window dimensions.
-		if (SDL_GetWindowFlags(_window->getSDLWindow()) & SDL_WINDOW_MAXIMIZED) {
-			ConfMan.setInt("window_maximized_width", currentWidth, Common::ConfigManager::kApplicationDomain);
-			ConfMan.setInt("window_maximized_height", currentHeight, Common::ConfigManager::kApplicationDomain);
+		if (isMaximized) {
 			ConfMan.setBool("window_maximized", true, Common::ConfigManager::kApplicationDomain);
 		} else {
 			ConfMan.setInt("last_window_width", currentWidth, Common::ConfigManager::kApplicationDomain);
@@ -471,16 +526,33 @@ bool OpenGLSdlGraphicsManager::loadVideoMode(uint requestedWidth, uint requested
 	// Fetch current desktop resolution and determining max. width and height
 	Common::Rect desktopRes = _window->getDesktopResolution();
 
-#if SDL_VERSION_ATLEAST(2, 0, 0)
-	bool isMaximized = ConfMan.getBool("window_maximized", Common::ConfigManager::kApplicationDomain);
-	if (!_wantsFullScreen) {
-		if (isMaximized && ConfMan.hasKey("window_maximized_width", Common::ConfigManager::kApplicationDomain) && ConfMan.hasKey("window_maximized_height", Common::ConfigManager::kApplicationDomain)) {
-			// Set the window size to the values stored when the window was maximized
-			// for the last time.
-			requestedWidth  = ConfMan.getInt("window_maximized_width", Common::ConfigManager::kApplicationDomain);
-			requestedHeight = ConfMan.getInt("window_maximized_height", Common::ConfigManager::kApplicationDomain);
+	// We support arbitrary resolution in the launcher or in 3D games explicitely supporting them
+	const bool engineSupportsArbitraryResolutions = !g_engine ||
+#if defined(USE_OPENGL_GAME) || defined(USE_OPENGL_SHADERS)
+		(_renderer3d && g_engine->hasFeature(Engine::kSupportsArbitraryResolutions));
+#else
+		false;
+#endif
 
-		} else if (!isMaximized && ConfMan.hasKey("last_window_width", Common::ConfigManager::kApplicationDomain) && ConfMan.hasKey("last_window_height", Common::ConfigManager::kApplicationDomain)) {
+#if SDL_VERSION_ATLEAST(2, 0, 0)
+	if (!_wantsFullScreen) {
+		if (!engineSupportsArbitraryResolutions &&
+		    ConfMan.getBool("opengl_discrete_window_resolutions")) {
+			// Calculate the graphics scale based on the current window size.
+			int windowWidth = 0, windowHeight = 0;
+			getWindowSizeFromSdl(&windowWidth, &windowHeight);
+
+			float dpiScale = _window->getSdlDpiScalingFactor();
+			windowWidth = (int)(windowWidth / dpiScale + 0.5f);
+			windowHeight = (int)(windowHeight / dpiScale + 0.5f);
+
+			_graphicsScale = MAX<int>(windowWidth / _lastRequestedWidth, windowHeight / _lastRequestedHeight);
+
+			// Snapping initial window size to discrete multiple if mode is active.
+			requestedWidth  = _lastRequestedWidth  * _graphicsScale;
+			requestedHeight = _lastRequestedHeight * _graphicsScale;
+
+		} else if (ConfMan.hasKey("last_window_width", Common::ConfigManager::kApplicationDomain) && ConfMan.hasKey("last_window_height", Common::ConfigManager::kApplicationDomain)) {
 			// Load previously stored window dimensions.
 			requestedWidth  = ConfMan.getInt("last_window_width", Common::ConfigManager::kApplicationDomain);
 			requestedHeight = ConfMan.getInt("last_window_height", Common::ConfigManager::kApplicationDomain);
@@ -511,9 +583,11 @@ bool OpenGLSdlGraphicsManager::loadVideoMode(uint requestedWidth, uint requested
 	// In order to prevent any unnecessary downscaling (e.g. when launching
 	// a game in 800x600 while having a smaller screen size stored in the configuration file),
 	// we override the window dimensions with the "real" resolution request made by the engine.
-	if ((requestedWidth < _lastRequestedWidth  * _graphicsScale || requestedHeight < _lastRequestedHeight * _graphicsScale) && ConfMan.getActiveDomain()) {
-		requestedWidth  = _lastRequestedWidth  * _graphicsScale;
-		requestedHeight = _lastRequestedHeight * _graphicsScale;
+	// If it's the launcher or a 3D game supporting arbitrary resolutions, leave it as is
+	// as there is no downscale
+	if (!engineSupportsArbitraryResolutions) {
+		requestedWidth  = MAX<uint>(requestedWidth, _lastRequestedWidth  * _graphicsScale);
+		requestedHeight = MAX<uint>(requestedHeight, _lastRequestedHeight * _graphicsScale);
 	}
 
 	// Set allowed dimensions

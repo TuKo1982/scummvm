@@ -46,9 +46,6 @@ struct DependencyRecord;
 
 // The class that handles ActionRecords and their execution
 class ActionManager {
-	friend class Nancy::State::Scene;
-	friend class Nancy::NancyConsole;
-
 public:
 	static const byte kCursInvHolding			= 0;
 	static const byte kCursInvNotHolding		= 1;
@@ -62,26 +59,36 @@ public:
 	void processActionRecords();
 	void processDependency(DependencyRecord &dep, ActionRecord &record, bool doNotCheckCursor);
 
-	void addNewActionRecord(Common::SeekableReadStream &inputData);
+	void addNewActionRecord(Common::SeekableReadStream &inputData, const Common::String &includeSource = Common::String());
 	Common::Array<ActionRecord *> &getActionRecords() { return _records; }
 	ActionRecord *getActionRecord(uint id) { if (id < _records.size()) return _records[id]; else return nullptr;}
-	void clearActionRecords();
+	void clearActionRecords(bool nextIsNoArt = false);
 
 	void onPause(bool pause);
 
+	// Enhancement: stops the lines being spoken by sound records that don't lead to
+	// another scene, after a cinematic got skipped
+	void stopSkippedMovieSounds(const Common::Array<int16> &movieFlags, bool stopsSpeech);
+
 	void synchronize(Common::Serializer &serializer);
+
+	static ActionRecord *createAndLoadNewRecord(Common::SeekableReadStream &inputData);
+
+	Common::Array<ActionRecord *> _records;
 
 protected:
 	static ActionRecord *createActionRecord(uint16 type, Common::SeekableReadStream *recordStream = nullptr);
-	static ActionRecord *createAndLoadNewRecord(Common::SeekableReadStream &inputData);
+	static void readDependencies(Common::SeekableReadStream &inputData, ActionRecord &record, uint numDependencies, uint singleDepSize);
 
 	void synchronizeMovieWithSound();
 
 	void debugDrawHotspots();
 
-	Common::Array<ActionRecord *> _records;
-	bool _recordsWereExecuted = false; // Used for kDefaultAR dependency
+	bool _previousRecordWasExecuted = false;
 	Common::Array<ActionRecord *> _activatedRecordsThisFrame;
+
+	// Nancy14+: which action record types have executed in the current scene
+	bool _executedRecordTypes[256] = {};
 };
 
 } // End of namespace Action

@@ -20,6 +20,7 @@
  */
 
 #include "mm/mm1/views_enh/locations/inn.h"
+#include "mm/mm1/data/text.h"
 #include "mm/mm1/globals.h"
 #include "mm/mm1/mm1.h"
 #include "mm/mm1/sound.h"
@@ -70,6 +71,7 @@ bool Inn::msgFocus(const FocusMessage &msg) {
 }
 
 void Inn::draw() {
+	setButtonEnabled(0, true);
 	setButtonEnabled(1, !_partyChars.empty());
 	if (!_partyChars.empty()) {
 		setButtonPos(0, Common::Point(155, 166));
@@ -82,15 +84,14 @@ void Inn::draw() {
 
 	// Write title
 	Common::String title = Common::String::format(
-		STRING["dialogs.inn.title"].c_str(),
+		"(%c) Inn of ",
 		'0' + g_globals->_startingTown);
-	title += STRING[Common::String::format(
-		"stats.towns.%d", g_globals->_startingTown)];
+	title += TOWN_NAMES[g_globals->_startingTown - 1];
 	setReduced(false);
 	writeString(0, 0, title, ALIGN_MIDDLE);
 
 	if (_charNums.empty()) {
-		writeString(0, 40, STRING["dialogs.misc.no_characters"], ALIGN_MIDDLE);
+		writeString(0, 40, "No available characters", ALIGN_MIDDLE);
 
 	} else {
 		// Write out the roster
@@ -114,22 +115,24 @@ void Inn::draw() {
 			if (isInParty)
 				s.frameRect(Common::Rect(pt.x, pt.y, pt.x + 19, pt.y + 19), 37);
 
-			writeString(pt.x - _innerBounds.left + 22, pt.y - _innerBounds.top + 5, c._name);
+			Common::String name = truncateString(c._name, _innerBounds.width() / 3 - 22);
+
+			writeString(pt.x - _innerBounds.left + 22, pt.y - _innerBounds.top + 5, name);
 		}
 
 		setReduced(false);
 		if (_partyChars.size() == 6)
-			writeString(0, 130, STRING["dialogs.inn.full"], ALIGN_MIDDLE);
+			writeString(0, 130, "*** Party is full ***", ALIGN_MIDDLE);
 
-		writeString(0, 142, STRING["enhdialogs.inn.left_click"], ALIGN_MIDDLE);
-		writeString(0, 152, STRING["enhdialogs.inn.right_click"], ALIGN_MIDDLE);
+		writeString(0, 142, "Left click potraits to add/remove", ALIGN_MIDDLE);
+		writeString(0, 152, "Right click to view", ALIGN_MIDDLE);
 	}
 
 	if (!_partyChars.empty()) {
-		writeString(100, 168, STRING["enhdialogs.inn.exit"]);
-		writeString(170, 168, STRING["enhdialogs.misc.go_back"]);
+		writeString(100, 168, "Exit Inn");
+		writeString(170, 168, "Go back");
 	} else {
-		writeString(134, 168, STRING["enhdialogs.misc.go_back"]);
+		writeString(134, 168, "Go back");
 	}
 }
 
@@ -149,7 +152,7 @@ bool Inn::msgMouseDown(const MouseDownMessage &msg) {
 				else
 					_partyChars.push_back(charNum);
 
-				setButtonEnabled(0, !_partyChars.empty());
+				setButtonEnabled(1, !_partyChars.empty());
 				redraw();
 			} else {
 				g_globals->_currCharacter = &g_globals->_roster[charNum];
@@ -174,7 +177,7 @@ bool Inn::msgKeypress(const KeypressMessage &msg) {
 			else
 				_partyChars.push_back(charNum);
 
-			setButtonEnabled(0, !_partyChars.empty());
+			setButtonEnabled(1, !_partyChars.empty());
 			redraw();
 
 		} else {

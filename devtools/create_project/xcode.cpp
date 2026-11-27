@@ -733,6 +733,7 @@ void XcodeProvider::setupFrameworksBuildPhase(const BuildSetup &setup) {
 		frameworks_iOS.push_back("AudioToolbox.framework");
 		frameworks_iOS.push_back("QuartzCore.framework");
 		frameworks_iOS.push_back("OpenGLES.framework");
+		frameworks_iOS.push_back("CoreMIDI.framework");
 
 		if (CONTAINS_DEFINE(setup.defines, "USE_TTS")) {
 			frameworks_iOS.push_back("AVFAudio.framework");
@@ -856,6 +857,7 @@ void XcodeProvider::setupFrameworksBuildPhase(const BuildSetup &setup) {
 		frameworks_tvOS.push_back("AudioToolbox.framework");
 		frameworks_tvOS.push_back("QuartzCore.framework");
 		frameworks_tvOS.push_back("OpenGLES.framework");
+		frameworks_tvOS.push_back("CoreMIDI.framework");
 
 		if (CONTAINS_DEFINE(setup.defines, "USE_TTS")) {
 			frameworks_tvOS.push_back("AVFAudio.framework");
@@ -1050,28 +1052,26 @@ XcodeProvider::ValueList& XcodeProvider::getResourceFiles(const BuildSetup &setu
 			files.push_back("engines/grim/shaders/grim_dim.vertex");
 			files.push_back("engines/grim/shaders/grim_emerg.fragment");
 			files.push_back("engines/grim/shaders/grim_emerg.vertex");
-			files.push_back("engines/grim/shaders/emi_actor.fragment");
 			files.push_back("engines/grim/shaders/emi_actor.vertex");
-			files.push_back("engines/grim/shaders/emi_actorlights.fragment");
 			files.push_back("engines/grim/shaders/emi_actorlights.vertex");
 			files.push_back("engines/grim/shaders/emi_background.fragment");
 			files.push_back("engines/grim/shaders/emi_background.vertex");
 			files.push_back("engines/grim/shaders/emi_dimplane.fragment");
 			files.push_back("engines/grim/shaders/emi_dimplane.vertex");
-			files.push_back("engines/grim/shaders/emi_sprite.fragment");
+			files.push_back("engines/grim/shaders/emi_object.fragment");
 			files.push_back("engines/grim/shaders/emi_sprite.vertex");
-			files.push_back("engines/grim/shaders/grim_actor.fragment");
 			files.push_back("engines/grim/shaders/grim_actor.vertex");
-			files.push_back("engines/grim/shaders/grim_actorlights.fragment");
 			files.push_back("engines/grim/shaders/grim_actorlights.vertex");
 			files.push_back("engines/grim/shaders/grim_background.fragment");
 			files.push_back("engines/grim/shaders/grim_background.vertex");
+			files.push_back("engines/grim/shaders/grim_object.fragment");
 			files.push_back("engines/grim/shaders/grim_primitive.fragment");
 			files.push_back("engines/grim/shaders/grim_primitive.vertex");
 			files.push_back("engines/grim/shaders/grim_shadowplane.fragment");
 			files.push_back("engines/grim/shaders/grim_shadowplane.vertex");
 			files.push_back("engines/grim/shaders/grim_smush.fragment");
 			files.push_back("engines/grim/shaders/grim_smush.vertex");
+			files.push_back("engines/grim/shaders/grim_sprite.vertex");
 			files.push_back("engines/grim/shaders/grim_text.fragment");
 			files.push_back("engines/grim/shaders/grim_text.vertex");
 		}
@@ -1110,6 +1110,10 @@ XcodeProvider::ValueList& XcodeProvider::getResourceFiles(const BuildSetup &setu
 			files.push_back("engines/stark/shaders/stark_shadow.vertex");
 		}
 		if (CONTAINS_DEFINE(setup.defines, "ENABLE_WINTERMUTE")) {
+			files.push_back("engines/wintermute/base/gfx/opengl/shaders/wme_brightness_julia.fragment");
+			files.push_back("engines/wintermute/base/gfx/opengl/shaders/wme_brightness_julia.vertex");
+			files.push_back("engines/wintermute/base/gfx/opengl/shaders/wme_brightness_oknytt.fragment");
+			files.push_back("engines/wintermute/base/gfx/opengl/shaders/wme_brightness_oknytt.vertex");
 			files.push_back("engines/wintermute/base/gfx/opengl/shaders/wme_fade.fragment");
 			files.push_back("engines/wintermute/base/gfx/opengl/shaders/wme_fade.vertex");
 			files.push_back("engines/wintermute/base/gfx/opengl/shaders/wme_flat_shadow_modelx.fragment");
@@ -1138,6 +1142,14 @@ XcodeProvider::ValueList& XcodeProvider::getResourceFiles(const BuildSetup &setu
 			files.push_back("engines/freescape/shaders/freescape_triangle.vertex");
 			files.push_back("engines/freescape/shaders/freescape_cubemap.fragment");
 			files.push_back("engines/freescape/shaders/freescape_cubemap.vertex");
+		}
+		if (CONTAINS_DEFINE(setup.defines, "ENABLE_COLONY")) {
+			files.push_back("engines/colony/shaders/colony_solid.fragment");
+			files.push_back("engines/colony/shaders/colony_solid.vertex");
+			files.push_back("engines/colony/shaders/colony_solid_3d.fragment");
+			files.push_back("engines/colony/shaders/colony_solid_3d.vertex");
+			files.push_back("engines/colony/shaders/colony_bitmap.fragment");
+			files.push_back("engines/colony/shaders/colony_bitmap.vertex");
 		}
 		if (CONTAINS_DEFINE(setup.defines, "USE_FLUIDSYNTH")) {
 			files.push_back("dists/soundfonts/Roland_SC-55.sf2");
@@ -1488,7 +1500,7 @@ void XcodeProvider::setupBuildConfiguration(const BuildSetup &setup) {
 		ADD_SETTING(iPhone_Debug, "ONLY_ACTIVE_ARCH", "YES");
 		ADD_SETTING(iPhone_Debug, "PRODUCT_NAME", PROJECT_NAME);
 		ADD_SETTING(iPhone_Debug, "PRODUCT_BUNDLE_IDENTIFIER", "\"org.scummvm.${PRODUCT_NAME}\"");
-		ADD_SETTING(iPhone_Debug, "IPHONEOS_DEPLOYMENT_TARGET", "9.0");
+		ADD_SETTING(iPhone_Debug, "IPHONEOS_DEPLOYMENT_TARGET", "13.0");
 		ADD_SETTING_QUOTE_VAR(iPhone_Debug, "PROVISIONING_PROFILE[sdk=iphoneos*]", "");
 		ADD_SETTING(iPhone_Debug, "SDKROOT", "iphoneos");
 		ADD_SETTING_QUOTE(iPhone_Debug, "TARGETED_DEVICE_FAMILY", "1,2");
@@ -1571,12 +1583,13 @@ void XcodeProvider::setupBuildConfiguration(const BuildSetup &setup) {
 		ADD_SETTING(tvOS_Debug, "ONLY_ACTIVE_ARCH", "YES");
 		ADD_SETTING(tvOS_Debug, "PRODUCT_NAME", PROJECT_NAME);
 		ADD_SETTING(tvOS_Debug, "PRODUCT_BUNDLE_IDENTIFIER", "\"org.scummvm.${PRODUCT_NAME}\"");
-		ADD_SETTING(tvOS_Debug, "TVOS_DEPLOYMENT_TARGET", "9.0");
+		ADD_SETTING(tvOS_Debug, "TVOS_DEPLOYMENT_TARGET", "15.0");
 		ADD_SETTING_QUOTE_VAR(tvOS_Debug, "PROVISIONING_PROFILE[sdk=appletvos*]", "");
 		ADD_SETTING(tvOS_Debug, "SDKROOT", "appletvos");
 		ADD_SETTING_QUOTE(tvOS_Debug, "TARGETED_DEVICE_FAMILY", "3");
 		ValueList scummvmTVOSsimulator_defines;
 		ADD_DEFINE(scummvmTVOSsimulator_defines, "\"$(inherited)\"");
+		ADD_DEFINE(scummvmTVOSsimulator_defines, "IPHONE_TVOS");
 		if (CONTAINS_DEFINE(setup.defines, "USE_SDL_NET"))
 			ADD_DEFINE(scummvmTVOSsimulator_defines, "WITHOUT_SDL");
 		ADD_SETTING_LIST(tvOS_Debug, "\"GCC_PREPROCESSOR_DEFINITIONS[sdk=appletvsimulator*]\"", scummvmTVOSsimulator_defines, kSettingsNoQuote | kSettingsAsList, 5);
@@ -1609,15 +1622,15 @@ void XcodeProvider::setupBuildConfiguration(const BuildSetup &setup) {
 	}
 
 	// Warning: This assumes we have all configurations with a Debug & Release pair
-	for (const auto *config : _buildConfiguration._objects) {
+	for (std::vector<Object *>::iterator config = _buildConfiguration._objects.begin(); config != _buildConfiguration._objects.end(); config++) {
 
-		Object *configList = new Object(this, "XCConfigurationList_" + config->_name, config->_name, "XCConfigurationList", "", "Build configuration list for " + config->_refType + " \"" + config->_name + "\"");
+		Object *configList = new Object(this, "XCConfigurationList_" + (*config)->_name, (*config)->_name, "XCConfigurationList", "", "Build configuration list for " + (*config)->_refType + " \"" + (*config)->_name + "\"");
 
 		Property buildConfigs;
 		buildConfigs._flags = kSettingsAsList;
 
-		buildConfigs._settings[getHash(config->_id)] = Setting("", "Debug", kSettingsNoValue, 0, 0);
-		buildConfigs._settings[getHash((++config)->_id)] = Setting("", "Release", kSettingsNoValue, 0, 1);
+		buildConfigs._settings[getHash((*config)->_id)] = Setting("", "Debug", kSettingsNoValue, 0, 0);
+		buildConfigs._settings[getHash((*(++config))->_id)] = Setting("", "Release", kSettingsNoValue, 0, 1);
 
 		configList->_properties["buildConfigurations"] = buildConfigs;
 

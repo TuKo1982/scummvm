@@ -22,14 +22,19 @@
 #ifndef MEDIASTATION_CLIENTS_H
 #define MEDIASTATION_CLIENTS_H
 
+#include "common/array.h"
+#include "common/hashmap.h"
+
 #include "mediastation/datafile.h"
 
 namespace MediaStation {
 
+class ScreenActor;
+
 class ParameterClient {
 public:
-	ParameterClient() {};
-	virtual ~ParameterClient() {};
+	ParameterClient();
+	virtual ~ParameterClient();
 
 	virtual bool attemptToReadFromStream(Chunk &chunk, uint sectionType) = 0;
 };
@@ -39,12 +44,44 @@ enum DeviceOwnerSectionType {
 	kDeviceOwnerAllowMultipleStreams = 0x36,
 };
 
-class DeviceOwner : public ParameterClient {
+enum ImtDeviceType {
+	kImtDeviceTypeSound = 2,
+	kImtDeviceTypeStream = 3,
+};
+
+class ImtDeviceUser {
 public:
+	virtual ~ImtDeviceUser() {};
+	virtual bool giveUpDevice() = 0;
+
+	void grantDevice(ImtDeviceType type);
+	void releaseDevice(ImtDeviceType type);
+};
+
+// Pooh scripts rely on a sound mutex to stop overlapping sounds/movies.
+// Pooh is the only known title that relies on this behavior, and no known
+// titles rely on the stream mutex behavior, but it is present in the original
+// so is implemnted here.
+class ImtDeviceOwner : public ParameterClient {
+public:
+	ImtDeviceOwner();
 	virtual bool attemptToReadFromStream(Chunk &chunk, uint sectionType) override;
 
-	bool _allowMultipleSounds = false;
-	bool _allowMultipleStreams = false;
+	bool hasExclusiveAccessTo(ImtDeviceType type);
+	bool grantDevice(ImtDeviceUser *user, ImtDeviceType type);
+	void releaseDevice(ImtDeviceUser *user, ImtDeviceType type);
+	bool releaseAll();
+
+	void setMultipleSounds(bool allowMultipleSounds);
+	void setMultipleStreams(bool allowMultipleStreams);
+
+private:
+	bool _exclusiveAccessToSounds = true;
+	bool _exclusiveAccessToStreams = true;
+
+	void forceReleaseDevice(ImtDeviceType type);
+
+	Common::HashMap<uint, Common::Array<ImtDeviceUser *>> _deviceUsers;
 };
 
 enum DocumentSectionType {
@@ -53,18 +90,19 @@ enum DocumentSectionType {
 	kDocumentEntryScreen = 0x2f,
 };
 
-class Document : public ParameterClient {
+class Document : public ParameterClient, public ImtDeviceUser {
+friend class Debugger;
+
 public:
 	virtual bool attemptToReadFromStream(Chunk &chunk, uint sectionType) override;
+	virtual bool giveUpDevice() override;
 	void readStartupInformation(Chunk &chunk);
 	void readContextLoadComplete(Chunk &chunk);
 
-	void beginTitle(uint overriddenEntryPointScreenId = 0);
+	void beginTitle();
 	void startContextLoad(uint contextId);
 	bool isContextLoadInProgress(uint contextId);
-	void branchToScreen();
-	void scheduleScreenBranch(uint screenActorId);
-	void scheduleContextRelease(uint contextId);
+	void branchToScreen(uint screenId, bool disableScreenAutoUpdate);
 
 	void streamDidClose(uint streamId);
 	void streamDidFinish(uint streamId);
@@ -73,20 +111,25 @@ public:
 	void streamDidOpen(uint streamId) {};
 	void streamWillRead(uint streamId) {};
 
-	void process();
 	uint contextIdForScreenActorId(uint screenActorId);
+	void addToContextLoadQueue(uint contextId);
+	void removeFromContextLoadQueue(uint contextId);
+	bool isContextLoadQueued(uint contextId);
+	void contextReleaseComplete(uint contextId);
+	void contextAlreadyReleased(uint contextId);
+
+	Common::String getDebugString();
 
 private:
 	uint _currentScreenActorId = 0;
 	StreamFeed *_currentStreamFeed = nullptr;
-	Common::Array<uint> _requestedContextReleaseId;
 	Common::Array<uint> _contextLoadQueue;
-	uint _requestedScreenBranchId = 0;
 	bool _entryPointScreenIdWasOverridden = false;
 	uint _entryPointScreenId = 0;
 	uint _entryPointStreamId = 0;
 	uint _loadingContextId = 0;
 	uint _loadingScreenActorId = 0;
+	uint _disabledScreenAutoUpdateToken = 0;
 
 	void contextLoadDidComplete();
 	void screenLoadDidComplete();
@@ -98,8 +141,6 @@ private:
 	void stopFeed();
 	void blowAwayCurrentScreen();
 	void preloadParentContexts(uint contextId);
-	void addToContextLoadQueue(uint contextId);
-	bool isContextLoadQueued(uint contextId);
 	void checkQueuedContextLoads();
 };
 

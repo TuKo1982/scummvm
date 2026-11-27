@@ -19,7 +19,11 @@
  *
  */
 
+#include "common/file.h"
+#include "common/textconsole.h"
 #include "mm/mm1/views_enh/create_characters.h"
+#include "mm/mm1/data/text.h"
+#include "mm/shared/utils/strings.h"
 #include "mm/mm1/globals.h"
 #include "mm/mm1/mm1.h"
 
@@ -28,6 +32,74 @@ namespace MM1 {
 namespace ViewsEnh {
 
 #define RIGHT_X 200
+#define NAMES_FILENAME "mm1_names.txt"
+#define NAME_X 160
+#define NAME_Y 110
+#define NAME_MAX_LEN 15
+#define NAME_CONFIRM_X 21
+#define NAME_CANCEL_X 51
+#define NAME_CONFIRM_Y 15
+
+static bool openSuggestedNamesFile(Common::File &f, Common::Path &filename) {
+	filename = Common::Path(NAMES_FILENAME);
+	if (f.open(filename))
+		return true;
+
+	filename = Common::Path("mm1").appendComponent(NAMES_FILENAME);
+	if (f.open(filename))
+		return true;
+
+	filename = Common::Path("files/mm1").appendComponent(NAMES_FILENAME);
+	return f.open(filename);
+}
+
+static void addSuggestedName(CharacterClass classId, Sex sexId,
+		const Common::String &name) {
+	SuggestedName entry;
+	entry._class = classId;
+	entry._sex = sexId;
+	entry._name = name;
+	g_globals->_suggestedNames->push_back(entry);
+}
+
+static void loadSuggestedNames() {
+	if (g_globals->_suggestedNames)
+		return;
+
+	g_globals->_suggestedNames = new Common::Array<SuggestedName>();
+
+	Common::File f;
+	Common::Path filename;
+	if (!openSuggestedNamesFile(f, filename)) {
+		warning("MM1: Could not open suggested names file");
+		return;
+	}
+
+	while (!f.eos()) {
+		Common::String line = f.readLine();
+		line.trim();
+		if (line.empty() || line.hasPrefix("#"))
+			continue;
+
+		size_t p1 = line.findFirstOf('\t');
+		size_t p2 = p1 == Common::String::npos ? Common::String::npos :
+			line.findFirstOf('\t', p1 + 1);
+		if (p1 == Common::String::npos || p2 == Common::String::npos)
+			continue;
+
+		int classId = atoi(Common::String(line.c_str(), line.c_str() + p1).c_str());
+		int sexId = atoi(Common::String(line.c_str() + p1 + 1, line.c_str() + p2).c_str());
+		Common::String name(line.c_str() + p2 + 1);
+		addSuggestedName((CharacterClass)classId, (Sex)sexId, name);
+	}
+}
+
+static Common::String getAlignmentString(Alignment alignment) {
+	if (alignment == NEUTRAL)
+		return "Neutral";
+
+	return ALIGNMENT_NAMES[alignment - 1];
+}
 
 void CreateCharacters::NewCharacter::clear() {
 	Common::fill(_attribs1, _attribs1 + 7, 0);
@@ -136,6 +208,7 @@ void CreateCharacters::NewCharacter::save() {
 	const int ALIGNMENT_VALS[3] = { 0, 0x10, 0x20 };
 	re._alignmentCtr = ALIGNMENT_VALS[re._alignmentInitial];
 	re._portrait = _portrait;
+	re.loadFaceSprites();
 
 	g_globals->_roster.save();
 }
@@ -190,7 +263,63 @@ void CreateCharacters::NewCharacter::setSP(int amount) {
 
 /*------------------------------------------------------------------------*/
 
-CreateCharacters::CreateCharacters() : ScrollView("CreateCharacters") {
+void CreateCharacters::NameEntry::addConfirmIcons() {
+	_confirmBounds = Common::Rect(NAME_CONFIRM_X, NAME_CONFIRM_Y,
+		NAME_CONFIRM_X + GLYPH_W, NAME_CONFIRM_Y + GLYPH_H);
+	_cancelBounds = Common::Rect(NAME_CANCEL_X, NAME_CONFIRM_Y,
+		NAME_CANCEL_X + GLYPH_W, NAME_CONFIRM_Y + GLYPH_H);
+	int right = MAX((int)_bounds.right, _bounds.left + _cancelBounds.right);
+	_bounds = Common::Rect(_bounds.left, _bounds.top,
+		right, _bounds.top + _confirmBounds.bottom);
+}
+
+void CreateCharacters::NameEntry::draw() {
+	TextEntry::draw();
+
+	Graphics::ManagedSurface s = getSurface();
+	g_globals->_confirmIcons.draw(&s, _confirmHover ? 1 : 0,
+		Common::Point(_confirmBounds.left, _confirmBounds.top));
+	g_globals->_confirmIcons.draw(&s, 2 + (_cancelHover ? 1 : 0),
+		Common::Point(_cancelBounds.left, _cancelBounds.top));
+}
+
+bool CreateCharacters::NameEntry::msgMouseDown(const MouseDownMessage &msg) {
+	Common::Point pt(msg._pos.x - _bounds.left, msg._pos.y - _bounds.top);
+	return msg._button == MouseMessage::MB_LEFT &&
+		(_confirmBounds.contains(pt) || _cancelBounds.contains(pt));
+}
+
+bool CreateCharacters::NameEntry::msgMouseUp(const MouseUpMessage &msg) {
+	Common::Point pt(msg._pos.x - _bounds.left, msg._pos.y - _bounds.top);
+	if (msg._button == MouseMessage::MB_LEFT && _confirmBounds.contains(pt)) {
+		_owner->acceptName();
+		return true;
+	}
+	if (msg._button == MouseMessage::MB_LEFT && _cancelBounds.contains(pt)) {
+		_owner->abortName();
+		return true;
+	}
+
+	return false;
+}
+
+bool CreateCharacters::NameEntry::msgMouseMove(const MouseMoveMessage &msg) {
+	Common::Point pt(msg._pos.x - _bounds.left, msg._pos.y - _bounds.top);
+	bool confirmHover = _confirmBounds.contains(pt);
+	bool cancelHover = _cancelBounds.contains(pt);
+	if (confirmHover != _confirmHover || cancelHover != _cancelHover) {
+		_confirmHover = confirmHover;
+		_cancelHover = cancelHover;
+		redraw();
+	}
+
+	return true;
+}
+
+/*------------------------------------------------------------------------*/
+
+CreateCharacters::CreateCharacters() : ScrollView("CreateCharacters"),
+		_textEntry(this) {
 	_icons.load("create.icn");
 
 	addButton(&_icons, Common::Point(120, 172), 4, KEYBIND_ESCAPE, true);
@@ -211,6 +340,10 @@ bool CreateCharacters::msgFocus(const FocusMessage &msg) {
 }
 
 void CreateCharacters::draw() {
+	if (_state == SELECT_CLASS || _state == SELECT_RACE ||
+			_state == SELECT_ALIGNMENT || _state == SELECT_SEX)
+		removeButtons(5, -1);
+
 	ScrollView::draw();
 	printAttributes();
 
@@ -219,14 +352,14 @@ void CreateCharacters::draw() {
 		_newChar._portraits.draw(&s, 0, Common::Point(10, 10));
 	}
 
-	writeString(135, 174, STRING["enhdialogs.misc.go_back"]);
-	writeString(70, 125, STRING["enhdialogs.create_characters.roll"]);
+	writeString(135, 174, "Go back");
+	writeString(70, 125, "\x01""37Roll");
 
 	switch (_state) {
 	case SELECT_CLASS:
 		printClasses();
 		if (g_globals->_roster.full())
-			writeLine(9, STRING["dialogs.create_characters.full"], ALIGN_MIDDLE, 190);
+			writeLine(9, "*** Roster is Full ***", ALIGN_MIDDLE, 190);
 		break;
 
 	case SELECT_RACE:
@@ -259,15 +392,15 @@ void CreateCharacters::draw() {
 }
 
 void CreateCharacters::printAttributes() {
-	writeLine(0, STRING["dialogs.create_characters.title"], ALIGN_MIDDLE);
+	writeLine(0, "Create New Characters", ALIGN_MIDDLE);
 
-	writeLine(5, STRING["enhdialogs.create_characters.intellect"], ALIGN_RIGHT, 90);
-	writeLine(6, STRING["enhdialogs.create_characters.might"], ALIGN_RIGHT, 90);
-	writeLine(7, STRING["enhdialogs.create_characters.personality"], ALIGN_RIGHT, 90);
-	writeLine(8, STRING["enhdialogs.create_characters.endurance"], ALIGN_RIGHT, 90);
-	writeLine(9, STRING["enhdialogs.create_characters.speed"], ALIGN_RIGHT, 90);
-	writeLine(10, STRING["enhdialogs.create_characters.accuracy"], ALIGN_RIGHT, 90);
-	writeLine(11, STRING["enhdialogs.create_characters.luck"], ALIGN_RIGHT, 90);
+	writeLine(5, "Intellect =", ALIGN_RIGHT, 90);
+	writeLine(6, "Might =", ALIGN_RIGHT, 90);
+	writeLine(7, "Personality =", ALIGN_RIGHT, 90);
+	writeLine(8, "Endurance =", ALIGN_RIGHT, 90);
+	writeLine(9, "Speed =", ALIGN_RIGHT, 90);
+	writeLine(10, "Accuracy =", ALIGN_RIGHT, 90);
+	writeLine(11, "Luck =", ALIGN_RIGHT, 90);
 
 	for (int i = 0; i < 7; ++i, _textPos.y += 2) {
 		writeLine(5 + i,
@@ -276,117 +409,129 @@ void CreateCharacters::printAttributes() {
 	}
 }
 
-void CreateCharacters::addSelection(int yStart, int num) {
-	Common::Rect r(170, 0, 320, 9);
+int CreateCharacters::addSelection(int yStart, int num, const Common::String &text) {
+	Common::Rect r(170, 0, 170 + getStringWidth(text),
+		g_globals->_fontNormal.getFontHeight());
 	r.translate(0, (yStart + num) * 9);
 
-	addButton(r, Common::KeyState((Common::KeyCode)(Common::KEYCODE_0 + num), '0' + num));
+	return addButton(r, Common::KeyState((Common::KeyCode)(Common::KEYCODE_0 + num), '0' + num));
 }
 
 void CreateCharacters::printClasses() {
+	bool rosterFull = g_globals->_roster.full();
 	for (int classNum = KNIGHT; classNum <= SORCERER; ++classNum) {
-		setTextColor(_newChar._classesAllowed[classNum] ? 0 : 1);
-		writeLine(4 + classNum, Common::String::format("%d) %s",
+		Common::String text = Common::String::format("%d) %s",
 			classNum,
-			STRING[Common::String::format("stats.classes.%d", classNum)].c_str()
-		), ALIGN_LEFT, 170);
+			CLASS_NAMES[classNum - 1]
+		);
+		bool enabled = _newChar._classesAllowed[classNum] && !rosterFull;
+		int buttonNum = enabled ? addSelection(4, classNum, text) : -1;
+		setTextColor(enabled ? (_selectedButton == buttonNum ? 15 : 0) : 1);
+		writeLine(4 + classNum, text, ALIGN_LEFT, 170);
 
-		if (_newChar._classesAllowed[classNum])
-			addSelection(4, classNum);
 	}
 
-	setTextColor(0);
-	writeLine(10, Common::String::format("6) %s", STRING["stats.classes.6"].c_str()),
-		ALIGN_LEFT, 170);
-	addSelection(4, ROBBER);
+	Common::String text = "6) Robber";
+	int buttonNum = rosterFull ? -1 : addSelection(4, ROBBER, text);
+	setTextColor(rosterFull ? 1 : (_selectedButton == buttonNum ? 15 : 0));
+	writeLine(10, text, ALIGN_LEFT, 170);
 
-	writeLine(13, STRING["dialogs.create_characters.select_class"], ALIGN_MIDDLE, RIGHT_X);
+	setTextColor(0);
+	writeLine(13, "Select class", ALIGN_MIDDLE, RIGHT_X);
 	writeLine(14, "(1-6)", ALIGN_MIDDLE, RIGHT_X);
 }
 
 void CreateCharacters::printRaces() {
-	writeLine(5, STRING["enhdialogs.create_characters.class"], ALIGN_RIGHT, RIGHT_X);
-	writeString(STRING[Common::String::format("stats.classes.%d", _newChar._class)]);
+	writeLine(5, "Class = ", ALIGN_RIGHT, RIGHT_X);
+	writeString(CLASS_NAMES[_newChar._class - 1]);
 
 	for (int i = 1; i <= 5; ++i) {
-		writeLine(6 + i, Common::String::format("%d) %s", i,
-			STRING[Common::String::format("stats.races.%d", i)].c_str()),
-			ALIGN_LEFT, 170);
-		addSelection(6, i);
+		Common::String text = Common::String::format("%d) %s", i,
+			RACE_NAMES[i - 1]);
+		int buttonNum = addSelection(6, i, text);
+		byte oldColor = setTextColor(_selectedButton == buttonNum ? 15 : 0);
+		writeLine(6 + i, text, ALIGN_LEFT, 170);
+		setTextColor(oldColor);
 	}
 
-	writeLine(13, STRING["dialogs.create_characters.select_race"], ALIGN_MIDDLE, RIGHT_X);
+	writeLine(13, "Select a race", ALIGN_MIDDLE, RIGHT_X);
 	writeLine(14, "(1-5)", ALIGN_MIDDLE, RIGHT_X);
 }
 
 void CreateCharacters::printAlignments() {
-	writeLine(5, STRING["enhdialogs.create_characters.class"], ALIGN_RIGHT, RIGHT_X);
-	writeString(STRING[Common::String::format("stats.classes.%d", _newChar._class)]);
-	writeLine(6, STRING["enhdialogs.create_characters.race"], ALIGN_RIGHT, RIGHT_X);
-	writeString(STRING[Common::String::format("stats.races.%d", _newChar._race)]);
+	writeLine(5, "Class = ", ALIGN_RIGHT, RIGHT_X);
+	writeString(CLASS_NAMES[_newChar._class - 1]);
+	writeLine(6, "Race = ", ALIGN_RIGHT, RIGHT_X);
+	writeString(RACE_NAMES[_newChar._race - 1]);
 
 	for (int i = 1; i <= 3; ++i) {
-		writeLine(7 + i, Common::String::format("%d) %s", i,
-			STRING[Common::String::format("stats.alignments.%d", i)].c_str()),
-			ALIGN_LEFT, 170);
-		addSelection(7, i);
+		Common::String text = Common::String::format("%d) %s", i,
+			getAlignmentString((Alignment)i).c_str());
+		int buttonNum = addSelection(7, i, text);
+		byte oldColor = setTextColor(_selectedButton == buttonNum ? 15 : 0);
+		writeLine(7 + i, text, ALIGN_LEFT, 170);
+		setTextColor(oldColor);
 	}
 
-	writeLine(13, STRING["dialogs.create_characters.select_alignment"], ALIGN_MIDDLE, RIGHT_X);
+	writeLine(13, "Select alignment", ALIGN_MIDDLE, RIGHT_X);
 	writeLine(14, "(1-3)", ALIGN_MIDDLE, RIGHT_X);
 }
 
 void CreateCharacters::printSexes() {
-	writeLine(5, STRING["enhdialogs.create_characters.class"], ALIGN_RIGHT, RIGHT_X);
-	writeString(STRING[Common::String::format("stats.classes.%d", _newChar._class)]);
-	writeLine(6, STRING["enhdialogs.create_characters.race"], ALIGN_RIGHT, RIGHT_X);
-	writeString(STRING[Common::String::format("stats.races.%d", _newChar._race)]);
-	writeLine(7, STRING["enhdialogs.create_characters.alignment"], ALIGN_RIGHT, RIGHT_X);
-	writeString(STRING[Common::String::format("stats.alignments.%d", _newChar._alignment)]);
+	writeLine(5, "Class = ", ALIGN_RIGHT, RIGHT_X);
+	writeString(CLASS_NAMES[_newChar._class - 1]);
+	writeLine(6, "Race = ", ALIGN_RIGHT, RIGHT_X);
+	writeString(RACE_NAMES[_newChar._race - 1]);
+	writeLine(7, "Align = ", ALIGN_RIGHT, RIGHT_X);
+	writeString(getAlignmentString(_newChar._alignment));
 
-	writeLine(9, "1) ", ALIGN_LEFT, 170);
-	writeString(STRING["stats.sex.1"]);
-	addSelection(8, 1);
-	writeLine(10, "2) ", ALIGN_LEFT, 170);
-	writeString(STRING["stats.sex.2"]);
-	addSelection(8, 2);
+	Common::String male = "1) Male";
+	Common::String female = "2) Female";
+	int maleButton = addSelection(8, 1, male);
+	byte oldColor = setTextColor(_selectedButton == maleButton ? 15 : 0);
+	writeLine(9, male, ALIGN_LEFT, 170);
+	setTextColor(oldColor);
+	int femaleButton = addSelection(8, 2, female);
+	oldColor = setTextColor(_selectedButton == femaleButton ? 15 : 0);
+	writeLine(10, female, ALIGN_LEFT, 170);
+	setTextColor(oldColor);
 
-	writeLine(14, STRING["dialogs.create_characters.select_sex"], ALIGN_MIDDLE, RIGHT_X);
+	writeLine(14, "Select a sex", ALIGN_MIDDLE, RIGHT_X);
 	writeLine(15, "(1-2)", ALIGN_MIDDLE, RIGHT_X);
 }
 
 void CreateCharacters::printSelections() {
-	writeLine(5, STRING["enhdialogs.create_characters.class"], ALIGN_RIGHT, RIGHT_X);
-	writeString(STRING[Common::String::format("stats.classes.%d", _newChar._class)]);
-	writeLine(6, STRING["enhdialogs.create_characters.race"], ALIGN_RIGHT, RIGHT_X);
-	writeString(STRING[Common::String::format("stats.races.%d", _newChar._race)]);
-	writeLine(7, STRING["enhdialogs.create_characters.alignment"], ALIGN_RIGHT, RIGHT_X);
-	writeString(STRING[Common::String::format("stats.alignments.%d", _newChar._alignment)]);
-	writeLine(8, STRING["enhdialogs.create_characters.sex"], ALIGN_RIGHT, RIGHT_X);
-	writeString(STRING[Common::String::format("stats.sex.%d", _newChar._sex)]);
+	writeLine(5, "Class = ", ALIGN_RIGHT, RIGHT_X);
+	writeString(CLASS_NAMES[_newChar._class - 1]);
+	writeLine(6, "Race = ", ALIGN_RIGHT, RIGHT_X);
+	writeString(RACE_NAMES[_newChar._race - 1]);
+	writeLine(7, "Align = ", ALIGN_RIGHT, RIGHT_X);
+	writeString(getAlignmentString(_newChar._alignment));
+	writeLine(8, "Sex = ", ALIGN_RIGHT, RIGHT_X);
+	writeString(SEX_NAMES[_newChar._sex - 1]);
 }
 
 void CreateCharacters::printPortraits() {
 	printSelections();
-	writeLine(10, STRING["enhdialogs.create_characters.select_portrait"], ALIGN_MIDDLE, RIGHT_X);
+	writeLine(10, "Select a portrait", ALIGN_MIDDLE, RIGHT_X);
 
 	Graphics::ManagedSurface s = getSurface();
 	_newChar._portraits.draw(&s, 0, Common::Point(160, 120));
 
-	writeString(250, 126, STRING["enhdialogs.create_characters.select"]);
+	writeString(250, 126, "\x01""37Select");
 }
 
 void CreateCharacters::printSelectName() {
 	printSelections();
-	writeLine(10, STRING["enhdialogs.create_characters.enter_name"], ALIGN_MIDDLE, RIGHT_X);
+	writeLine(10, "Enter name:", ALIGN_MIDDLE, RIGHT_X);
 }
 
 void CreateCharacters::printSummary() {
 	printSelections();
-	writeLine(9, STRING["enhdialogs.create_characters.name"], ALIGN_RIGHT, RIGHT_X);
+	writeLine(9, "Name = ", ALIGN_RIGHT, RIGHT_X);
 	writeString(_newChar._name);
 
-	writeLine(12, STRING["dialogs.create_characters.save_character"], ALIGN_MIDDLE, RIGHT_X);
+	writeLine(12, "Save character", ALIGN_MIDDLE, RIGHT_X);
 }
 
 bool CreateCharacters::msgKeypress(const KeypressMessage &msg) {
@@ -531,6 +676,9 @@ bool CreateCharacters::msgAction(const ActionMessage &msg) {
 		case SELECT_PORTRAIT:
 			setState(SELECT_NAME);
 			break;
+		case SELECT_NAME:
+			acceptName();
+			break;
 		case SAVE_PROMPT:
 			_newChar.save();
 
@@ -550,6 +698,16 @@ bool CreateCharacters::msgAction(const ActionMessage &msg) {
 	return false;
 }
 
+bool CreateCharacters::msgMouseMove(const MouseMoveMessage &msg) {
+	int selectedButton = getButtonAt(msg._pos);
+	if (selectedButton != _selectedButton) {
+		_selectedButton = selectedButton;
+		redraw();
+	}
+
+	return true;
+}
+
 void CreateCharacters::abortFunc() {
 	CreateCharacters *view = static_cast<CreateCharacters *>(g_events->focusedView());
 	view->setState(SELECT_CLASS);
@@ -558,12 +716,61 @@ void CreateCharacters::abortFunc() {
 void CreateCharacters::enterFunc(const Common::String &name) {
 	CreateCharacters *view = static_cast<CreateCharacters *>(g_events->focusedView());
 
-	view->_newChar._name = name;
+	view->_newChar._name = camelCase(name);
 	view->setState(SAVE_PROMPT);
+}
+
+Common::String CreateCharacters::getSuggestedName() {
+	loadSuggestedNames();
+	const auto &suggestedNames = *g_globals->_suggestedNames;
+	if (suggestedNames.empty()) {
+		return "";
+	}
+
+	Common::Array<uint> matches;
+	for (uint i = 0; i < suggestedNames.size(); ++i) {
+		if (suggestedNames[i]._class == _newChar._class &&
+				suggestedNames[i]._sex == _newChar._sex)
+			matches.push_back(i);
+	}
+
+	if (matches.empty()) {
+		for (uint i = 0; i < suggestedNames.size(); ++i) {
+			if (suggestedNames[i]._class == _newChar._class)
+				matches.push_back(i);
+		}
+	}
+
+	if (matches.empty()) {
+		return "";
+	}
+
+	uint idx = matches.size() == 1 ? matches[0] : matches[g_engine->getRandomNumber(matches.size()) - 1];
+	return suggestedNames[idx]._name;
+}
+
+void CreateCharacters::acceptName() {
+	if (_textEntry._text.empty())
+		return;
+
+	Common::String name = _textEntry._text;
+	if (g_events->focusedView() == &_textEntry)
+		_textEntry.close();
+
+	_newChar._name = camelCase(name);
+	setState(SAVE_PROMPT);
+}
+
+void CreateCharacters::abortName() {
+	if (g_events->focusedView() == &_textEntry)
+		_textEntry.close();
+
+	setState(SELECT_CLASS);
 }
 
 void CreateCharacters::setState(State state) {
 	_state = state;
+	resetSelectedButton();
 
 	setButtonEnabled(2, _state == SELECT_PORTRAIT);
 	setButtonEnabled(3, _state == SELECT_PORTRAIT);
@@ -580,12 +787,24 @@ void CreateCharacters::setState(State state) {
 	}
 
 	if (_state == SELECT_NAME) {
+		_newChar._name = getSuggestedName();
 		draw();
-		_textEntry.display(160, 110, 15, false, abortFunc, enterFunc);
+		_textEntry.display(NAME_X, NAME_Y, NAME_MAX_LEN, false, abortFunc, enterFunc,
+			_newChar._name);
+		_textEntry.addConfirmIcons();
+		_textEntry.draw();
 	} else {
 		redraw();
 	}
 }
+
+#undef NAME_CONFIRM_Y
+#undef NAME_CANCEL_X
+#undef NAME_CONFIRM_X
+#undef NAME_X
+#undef NAME_Y
+#undef NAME_MAX_LEN
+#undef NAMES_FILENAME
 
 } // namespace ViewsEnh
 } // namespace MM1

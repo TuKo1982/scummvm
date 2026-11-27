@@ -1,6 +1,26 @@
+/* ScummVM - Graphic Adventure Engine
+ *
+ * ScummVM is the legal property of its developers, whose names
+ * are too numerous to list here. Please refer to the COPYRIGHT
+ * file distributed with this source distribution.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ */
+
 package org.scummvm.scummvm;
 
-import android.annotation.TargetApi;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
@@ -15,6 +35,8 @@ import android.view.SurfaceView;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
+
+import androidx.annotation.RequiresApi;
 
 public class EditableSurfaceView extends SurfaceView {
 	final Context _context;
@@ -297,6 +319,14 @@ public class EditableSurfaceView extends SurfaceView {
 		return new MyInputConnection();
 	}
 
+	@RequiresApi(26)
+	@Override
+	public void onPointerCaptureChange(boolean hasCapture) {
+		super.onPointerCaptureChange(hasCapture);
+		_mouseIsInCapturedState = hasCapture;
+		showSystemMouseCursor(!hasCapture);
+	}
+
 	public void showSystemMouseCursor(boolean show) {
 		//Log.d(ScummVM.LOG_TAG, "captureMouse::showSystemMouseCursor2 " + show);
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -327,7 +357,7 @@ public class EditableSurfaceView extends SurfaceView {
 	// https://stackoverflow.com/a/55482761
 	// https://developer.android.com/reference/android/view/PointerIcon.html
 	//
-	@TargetApi(24)
+	@RequiresApi(24)
 	@Override
 	public PointerIcon onResolvePointerIcon(MotionEvent me, int pointerIndex) {
 		if (_allowHideSystemMousePointer) {
@@ -354,54 +384,26 @@ public class EditableSurfaceView extends SurfaceView {
 			return;
 		}
 
-		if (capture) {
-//			setFocusableInTouchMode(true);
-//			setFocusable(true);
-//			requestFocus();
-			_mouseIsInCapturedState = true;
-			//Log.d(ScummVM.LOG_TAG, "captureMouse::_mouseIsInCapturedState");
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+			post(() -> {
+				if (capture) {
+					if (hasWindowFocus() && !hasPointerCapture()) {
+						requestFocus();
+						//Log.d(ScummVM.LOG_TAG, "captureMouse::requestPointerCapture() - capture is true");
+						requestPointerCapture();
+					}
+				} else {
+					if (hasPointerCapture()) {
+						//Log.d(ScummVM.LOG_TAG, "captureMouse::releasingPointerCapture() - capture is false");
+						releasePointerCapture();
+					}
+				}
+			});
 		} else {
-			//Log.d(ScummVM.LOG_TAG, "captureMouse::no _mouseIsInCapturedState");
-			_mouseIsInCapturedState = false;
+			_mouseIsInCapturedState = capture;
+			//Log.d(ScummVM.LOG_TAG, "captureMouse::_mouseIsInCapturedState is " + capture + " and calling showSystemMouseCursor(" + !capture + ")");
+			showSystemMouseCursor(!capture);
 		}
 
-		showSystemMouseCursor(!capture);
-
-		// trying capturing the pointer resulted in firing TrackBallEvent instead of HoverEvent for our SurfaceView
-		// also the behavior was inconsistent when resuming to the app from a pause
-//		if (_allowHideSystemMousePointer) {
-//			// for API 26 and above
-//			if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-//				Log.d(ScummVM.LOG_TAG, "captureMouse::CODES 0");
-//				if (capture) {
-//					postDelayed( new Runnable() {
-//						public void run()
-//						{
-//							Log.v(ScummVM.LOG_TAG, "captureMouse::requestPointerCapture() delayed");
-////							if (!hasPointerCapture()) {
-//								requestPointerCapture();
-////								showSystemMouseCursor(!capture);
-////							}
-//						}
-//					}, 50 );
-//				} else {
-//					if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-//						postDelayed(new Runnable() {
-//							public void run() {
-//								Log.v(ScummVM.LOG_TAG, "captureMouse::releasePointerCapture()");
-////								if (hasPointerCapture()) {
-//									releasePointerCapture();
-////									showSystemMouseCursor(!capture);
-////								}
-//							}
-//						}, 50);
-//					}
-//				}
-//			} else {
-//				Log.d(ScummVM.LOG_TAG, "captureMouse::NO CODES 0 showSystemMouseCursor " + !capture);
-//				showSystemMouseCursor(!capture);
-//			}
-//		}
 	}
-
 }

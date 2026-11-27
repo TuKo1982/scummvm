@@ -41,6 +41,7 @@ class Set;
 class Material;
 struct SetShadow;
 struct Joint;
+struct ScreenBounds;
 class EMIModel;
 
 struct Plane {
@@ -163,23 +164,29 @@ public:
 	 *
 	 * @param position The destination position.
 	 * @see stopWalking
-	 * @see isWalking
+	 * @see isPathWalking
 	 */
 	void walkTo(const Math::Vector3d &position);
 	/**
 	 * Stops immediately the actor's walk.
 	 *
 	 * @see walkTo
-	 * @see isWalking
+	 * @see isPathWalking
 	 */
-	void stopWalking() { _walking = false; }
+	void stopWalking() { _pathWalking = false; }
 	/**
 	 * Returns true if the actor is walking to a position.
 	 *
 	 * @see walkTo
 	 * @see stopWalking
 	 */
-	bool isWalking() const;
+	bool isPathWalking() const;
+	/**
+	 * Returns true if the actor moved by walking in this frame or the last one.
+	 *
+	 * @see isPathWalking
+	 */
+	bool hasWalked() const;
 
 	/**
 	 * Sets the rotation of thes actor in the 3D scene.
@@ -316,6 +323,9 @@ public:
 	 */
 	Math::Angle  getYawTo(const Math::Vector3d &p) const;
 
+	const Math::Angle &getFOV() const { return _fov; }
+	void setFOV(const Math::Angle &a) { _fov = a; }
+
 	/**
 	 * Sets the actor visibility.
 	 *
@@ -375,6 +385,8 @@ public:
 	 * @param setName The name of the set.
 	 */
 	bool isInSet(const Common::String &setName) const;
+
+	const Common::String &getCurrentSet() const { return _setName; }
 
 	/**
 	 * Sets the rate of the turning.
@@ -436,10 +448,12 @@ public:
 	 *
 	 * @param msgId The id of the message to say.
 	 * @param background ?? actual meaning unknown yet.
+	 * @param volume The voice volume (0-127), the SayLine table's volume.
+	 * @param pan The voice pan (0-127), the SayLine table's pan.
 	 * @see isTalking
 	 * @see shutUp
 	 */
-	void sayLine(const char *msgId, bool background, float x, float y);
+	void sayLine(const char *msgId, bool background, float x, float y, int volume, int pan);
 	// When we clean all text objects we don't want the actors to clean their
 	// objects again since they're already freed
 	void lineCleanup();
@@ -500,7 +514,7 @@ public:
 	/**
 	 * Check if the actor is still talking. If it is returns true, otherwise false.
 	 */
-	bool updateTalk(uint frameTime);
+	bool updateTalk();
 	void draw();
 
 	bool isLookAtVectorZero() {
@@ -534,10 +548,12 @@ public:
 
 	bool isAttached() const { return _attachedActor != 0; }
 	Math::Vector3d getWorldPos() const;
+	Grim::Joint *getAttachedJoint(Actor *parent) const;
 	void attachToActor(Actor *other, const char *joint);
 	void detach();
 	Math::Quaternion getRotationQuat() const;
 	const Math::Matrix4 getFinalMatrix() const;
+	Math::Matrix4 getGrimModelMatrix() const;
 	Math::Vector3d getHeadPos() const;
 
 	void setInOverworld(bool inOverworld) { _inOverworld = inOverworld; }
@@ -570,8 +586,10 @@ public:
 
 private:
 	void costumeMarkerCallback(int marker);
+	ScreenBounds getScreenBounds() const;
 	void collisionHandlerCallback(Actor *other) const;
 	void updateWalk();
+	void walkForwardEMI(float dist, bool backwards);
 	void addShadowPlane(const char *n, Set *scene, int shadowId);
 	bool shouldDrawShadow(int shadowId);
 	void stopTalking();
@@ -592,7 +610,7 @@ private:
 	Math::Vector3d getSimplePuckVector() const;
 	void calculateOrientation(const Math::Vector3d &pos, Math::Angle *pitch, Math::Angle *yaw, Math::Angle *roll);
 
-	bool getSphereInfo(bool adjustZ, float &size, Math::Vector3d &pos) const;
+	bool getSphereInfo(float &size, Math::Vector3d &pos) const;
 	EMIModel *findModelWithMesh(const Common::String &mesh);
 
 	Common::String _name;
@@ -601,6 +619,7 @@ private:
 	Color _talkColor;
 	Math::Vector3d _pos;
 	Math::Angle _pitch, _yaw, _roll;
+	Math::Angle _fov;
 	float _walkRate, _turnRate;
 
 	bool _followBoxes;  // Constrain to walkboxes
@@ -613,6 +632,7 @@ private:
 	Common::String _talkSoundName;
 	bool _talking;
 	bool _backgroundTalk;
+	int _talkSoundId;
 	ObjectPtr<LipSync> _lipSync;
 	Common::List<Costume *> _costumeStack;
 
@@ -631,7 +651,7 @@ private:
 	float _turnRateMultiplier;
 
 	// Variables for walking to a point
-	bool _walking;
+	bool _pathWalking;
 	Math::Vector3d _destPos;
 
 	//chores
@@ -707,7 +727,6 @@ private:
 	bool _puckOrient;
 
 	static bool _isTalkingBackground;
-	int _talkDelay;
 	int _attachedActor;
 	int _lookAtActor;
 	Common::String _attachedJoint;
@@ -718,6 +737,7 @@ private:
 
 	int _sortOrder;
 	int _sectorSortOrder;
+	bool _hasSectorSortOrder { false };
 	bool _useParentSortOrder;
 
 	bool _fakeUnbound;

@@ -19,9 +19,15 @@
  *
  */
 
+#include "common/debug.h"
+#include "common/file.h"
+
+#include "graphics/fontman.h"
+#include "graphics/fonts/ttf.h"
+
 #include "engines/nancy/font.h"
 #include "engines/nancy/nancy.h"
-#include "engines/nancy/resource.h"
+#include "engines/nancy/resource/resource.h"
 #include "engines/nancy/graphics.h"
 #include "engines/nancy/util.h"
 #include "engines/nancy/enginedata.h"
@@ -51,7 +57,7 @@ void Font::read(Common::SeekableReadStream &stream) {
 	_color1CoordsOffset.y = stream.readUint32LE();
 
 	_spaceWidth = stream.readUint16LE();
-	_charSpace = stream.readSint16LE() - 1; // Account for the added pixel in readRect
+	_charSpace = stream.readSint16LE();
 
 	_uppercaseOffset					= stream.readUint16LE();
 	_lowercaseOffset					= stream.readUint16LE();
@@ -74,45 +80,82 @@ void Font::read(Common::SeekableReadStream &stream) {
 	_slashOffset						= stream.readUint16LE();
 
 	if (g_nancy->getGameLanguage() == Common::RU_RUS && g_nancy->getGameType() >= kGameTypeNancy5 && g_nancy->getGameType() != kGameTypeNancy6) {
-		// Only extract the lowercase/uppercase offsets, since the letters are in order in the FONT data
-		_cyrillicLowercaseOffset 		= stream.readUint16LE();
-		stream.skip(72);
+		// Only extract the uppercase offset, since the letters are in order in the FONT data,
+		// with lowercase directly following uppercase. The first offset can't be used for
+		// lowercase letters: in nancy8 it still points to a Latin glyph
+		stream.skip(74);
 		_cyrillicUppercaseOffset 		= stream.readUint16LE();
+		_cyrillicLowercaseOffset 		= _cyrillicUppercaseOffset + 32;
 		stream.skip(2);
 
 		numCharacters = 179;
 	} else {
 		if (g_nancy->getGameType() >= kGameTypeNancy6) {
 			// Nancy6 added more characters to its fonts
-			_aWithGraveOffset 				= stream.readUint16LE();
-			_cWithCedillaOffset				= stream.readUint16LE();
-			_eWithGraveOffset 				= stream.readUint16LE();
-			_eWithAcuteOffset 				= stream.readUint16LE();
-			_eWithCircumflexOffset			= stream.readUint16LE();
-			_eWithDiaeresisOffset			= stream.readUint16LE();
-			_oWithCircumflexOffset			= stream.readUint16LE();
-			_uppercaseAWithGraveOffset		= stream.readUint16LE();
-			_aWithCircumflexOffset			= stream.readUint16LE();
-			_iWithCircumflexOffset			= stream.readUint16LE();
-			_uWithGraveOffset 				= stream.readUint16LE();
-			_uppercaseAWithDiaeresisOffset	= stream.readUint16LE();
-			_aWithDiaeresisOffset			= stream.readUint16LE();
-			_uppercaseOWithDiaeresisOffset	= stream.readUint16LE();
-			_oWithDiaeresisOffset			= stream.readUint16LE();
-			_uppercaseUWithDiaeresisOffset	= stream.readUint16LE();
-			_uWithDiaeresisOffset			= stream.readUint16LE();
-			_invertedExclamationMarkOffset	= stream.readUint16LE();
-			_invertedQuestionMarkOffset		= stream.readUint16LE();
-			_uppercaseNWithTildeOffset		= stream.readUint16LE();
-			_nWithTildeOffset				= stream.readUint16LE();
-			_uppercaseEWithAcuteOffset		= stream.readUint16LE();
-			_aWithAcuteOffset				= stream.readUint16LE();
-			_iWithAcuteOffset				= stream.readUint16LE();
-			_oWithAcuteOffset				= stream.readUint16LE();
-			_uWithAcuteOffset				= stream.readUint16LE();
-			_eszettOffset					= stream.readUint16LE();
+			_aWithGraveOffset 					= stream.readUint16LE();
+			_cWithCedillaOffset					= stream.readUint16LE();
+			_eWithGraveOffset 					= stream.readUint16LE();
+			_eWithAcuteOffset 					= stream.readUint16LE();
+			_eWithCircumflexOffset				= stream.readUint16LE();
+			_eWithDiaeresisOffset				= stream.readUint16LE();
+			_oWithCircumflexOffset				= stream.readUint16LE();
+			_uppercaseAWithGraveOffset			= stream.readUint16LE();
+			_aWithCircumflexOffset				= stream.readUint16LE();
+			_iWithCircumflexOffset				= stream.readUint16LE();
+			_uWithGraveOffset 					= stream.readUint16LE();
+			if (g_nancy->getGameLanguage() == Common::FR_FRA)
+				_uppercaseCWithCedillaOffset	= stream.readUint16LE();
+			else
+				_uppercaseAWithDiaeresisOffset	= stream.readUint16LE();
+			_aWithDiaeresisOffset				= stream.readUint16LE();
+			if (g_nancy->getGameLanguage() == Common::FR_FRA)
+				_uWithCircumflexOffset			= stream.readUint16LE();
+			else
+				_uppercaseOWithDiaeresisOffset 	= stream.readUint16LE();
+			_oWithDiaeresisOffset				= stream.readUint16LE();
+			_uppercaseUWithDiaeresisOffset		= stream.readUint16LE();
+			_uWithDiaeresisOffset				= stream.readUint16LE();
+			_invertedExclamationMarkOffset		= stream.readUint16LE();
+			_invertedQuestionMarkOffset			= stream.readUint16LE();
+			_uppercaseNWithTildeOffset			= stream.readUint16LE();
+			_nWithTildeOffset					= stream.readUint16LE();
+			_uppercaseEWithAcuteOffset			= stream.readUint16LE();
+			_aWithAcuteOffset					= stream.readUint16LE();
+			_iWithAcuteOffset					= stream.readUint16LE();
+			_oWithAcuteOffset					= stream.readUint16LE();
+			_uWithAcuteOffset					= stream.readUint16LE();
+			_eszettOffset						= stream.readUint16LE();
 
 			numCharacters = 105;
+		}
+
+		if (g_nancy->getGameType() >= kGameTypeNancy10) {
+			// Nancy10 added even more characters to its fonts
+			_underscoreOffset				= stream.readUint16LE();
+			if (g_nancy->getGameLanguage() == Common::FR_FRA) {
+				_oeLigatureOffset			= stream.readUint16LE();
+				_iWithDiaeresisOffset		= stream.readUint16LE();
+			} else {
+				_uppercaseAWithDotOffset	= stream.readUint16LE();
+				_aWithDotOffset				= stream.readUint16LE();
+			}
+			_hashOffset						= stream.readUint16LE();
+			_dollarOffset					= stream.readUint16LE();
+			_lessThanOffset					= stream.readUint16LE();
+			_greaterThanOffset				= stream.readUint16LE();
+			_leftCurlyBracketOffset			= stream.readUint16LE();
+			_rightCurlyBracketOffset		= stream.readUint16LE();
+			_euroOffset						= stream.readUint16LE();
+
+			numCharacters = 115;
+		}
+
+		if (g_nancy->getGameType() >= kGameTypeNancy15) {
+			// Nancy15 added two more characters. Their glyphs are only present in a few of the fonts
+			_caretOffset					= stream.readUint16LE();
+			_atSignOffset					= stream.readUint16LE();
+
+			numCharacters = 117;
 		}
 	}
 
@@ -131,18 +174,92 @@ void Font::read(Common::SeekableReadStream &stream) {
 	}
 
 	if (g_nancy->getGameType() >= kGameTypeNancy6) {
-		_fontHeight = getCharWidth('o') * 2 - 1;
+		_fontHeight = (getCharWidth('o') - 1) * 2;
 	}
 
 	_textboxData = GetEngineData(TBOX);
 	assert(_textboxData);
 }
 
+void Font::readSystemFont(Common::SeekableReadStream &stream, bool bold) {
+	const int32 kBoldExtraWeight = 300;
+
+	Common::String name;
+	Common::String faceName;
+	readFilename(stream, name);
+	readFilename(stream, faceName);
+	int32 height = stream.readSint32LE();
+	int32 weight = stream.readSint32LE();
+
+	if (bold) {
+		name += "_Bold";
+		weight += kBoldExtraWeight;
+	}
+
+	setSystemFont(name, faceName, height, weight);
+}
+
+void Font::setSystemFont(const Common::String &name, const Common::String &faceName, int32 height, int32 weight, const Common::Path &fileName) {
+	_description = name;
+
+#ifdef USE_FREETYPE2
+	// A font file that comes with the game takes the place of the Windows font
+	if (!fileName.empty()) {
+		Common::File *file = new Common::File();
+		if (file->open(fileName)) {
+			_systemFont.reset(Graphics::loadTTFFont(file, DisposeAfterUse::YES, height, Graphics::kTTFSizeModeCell), DisposeAfterUse::YES);
+		} else {
+			delete file;
+		}
+
+		if (_systemFont) {
+			return;
+		}
+
+		// Nancy24 asks for Digital Display2.ttf, which doesn't come with it
+		debugC(1, kDebugEngine, "Could not load font file %s", fileName.toString().c_str());
+	}
+
+	// None of the Windows fonts the game asks for (Tahoma, Arial, Courier, Lucida
+	// Handwriting) ship with ScummVM. Courier gets a font of the same fixed width,
+	// and the rest the same sans-serif font, italic when the name says so.
+	const int32 kBoldWeight = 700;
+	const bool isBold = weight >= kBoldWeight;
+	const bool isItalic = faceName.hasSuffixIgnoreCase("Italic");
+	const char *style = isBold ? (isItalic ? "BoldItalic" : "Bold") : (isItalic ? "Italic" : "Regular");
+	const Common::String substitute = Common::String::format("Liberation%s-%s.ttf",
+		faceName.hasPrefixIgnoreCase("Courier") ? "Mono" : "Sans", style);
+	_systemFont.reset(Graphics::loadTTFFontFromArchive(substitute, height, Graphics::kTTFSizeModeCell), DisposeAfterUse::YES);
+#endif
+
+	if (!_systemFont) {
+		warning("Could not load a substitute for font %s (%s, height %d, weight %d)", _description.c_str(), faceName.c_str(), height, weight);
+		_systemFont.reset(FontMan.getFontByUsage(Graphics::FontManager::kBigGUIFont), DisposeAfterUse::NO);
+	}
+}
+
 int Font::getCharWidth(uint32 chr) const {
+	if (_systemFont) {
+		return _systemFont->getCharWidth(chr);
+	}
+
 	return getCharacterSourceRect(chr).width() + _charSpace;
 }
 
+int Font::getLineHeight() const {
+	if (_systemFont) {
+		return _systemFont->getFontHeight();
+	}
+
+	return _characterRects.empty() ? getFontHeight() : _characterRects[0].height();
+}
+
 void Font::drawChar(Graphics::Surface *dst, uint32 chr, int x, int y, uint32 color) const {
+	if (_systemFont) {
+		_systemFont->drawChar(dst, chr, x, y, g_nancy->_graphics->getFontColor(color, dst->format));
+		return;
+	}
+
 	Common::Rect srcRect = getCharacterSourceRect(chr);
 	if (color == 0) {
 		srcRect.translate(_color0CoordsOffset.x, _color0CoordsOffset.y);
@@ -167,6 +284,39 @@ void Font::drawChar(Graphics::Surface *dst, uint32 chr, int x, int y, uint32 col
 	dest.blitFrom(_image, srcRect, Common::Point(x, y + yOffset));
 }
 
+uint32 Font::getColorPixel(uint color) const {
+	if (_systemFont) {
+		return g_nancy->_graphics->getFontColor(color, g_nancy->_graphics->getInputPixelFormat());
+	}
+
+	// The glyphs are pre-colored in the atlas (two color variants selected by
+	// the color-coordinate offsets, mirroring drawChar). Scan a solid glyph for
+	// the first non-transparent pixel to recover the color an underline should
+	// use to match the text.
+	Common::Rect src = getCharacterSourceRect('l');
+	if (color == 0) {
+		src.translate(_color0CoordsOffset.x, _color0CoordsOffset.y);
+	} else if (color == 1) {
+		src.translate(_color1CoordsOffset.x, _color1CoordsOffset.y);
+	}
+
+	const Graphics::Surface &surf = _image.rawSurface();
+	for (int yy = src.top; yy < src.bottom; ++yy) {
+		for (int xx = src.left; xx < src.right; ++xx) {
+			if (xx < 0 || yy < 0 || xx >= surf.w || yy >= surf.h) {
+				continue;
+			}
+			const void *p = surf.getBasePtr(xx, yy);
+			const uint32 px = surf.format.bytesPerPixel == 2 ? *(const uint16 *)p : *(const uint32 *)p;
+			if (px != _transColor) {
+				return px;
+			}
+		}
+	}
+
+	return _transColor;
+}
+
 void Font::wordWrap(const Common::String &str, int maxWidth, Common::Array<Common::String> &lines, int initWidth) const {
 	Common::String temp;
 	for (const char *c = str.begin(); c != str.end(); ++c) {
@@ -178,11 +328,31 @@ void Font::wordWrap(const Common::String &str, int maxWidth, Common::Array<Commo
 
 		temp += *c;
 		int size = getStringWidth(temp) + (lines.size() == 0 ? initWidth : 0);
-		if (size >= maxWidth) {
-			do {
+		if (size > maxWidth) {
+			// Roll back to the previous space so the wrap falls on a word
+			// boundary. The character that overflowed is dropped from temp
+			// and `c` is rewound so the outer ++c re-reads it on the next
+			// line.
+			temp.deleteLastChar();
+			--c;
+			int rewound = 1;
+			while (temp.size() && temp.lastChar() != ' ') {
 				temp.deleteLastChar();
 				--c;
-			} while (temp.size() && temp.lastChar() != ' ');
+				++rewound;
+			}
+
+			if (temp.empty()) {
+				// Word longer than the line width — break at the character
+				// before the overflow so we make forward progress instead
+				// of looping forever on the same char.
+				for (int i = 0; i < rewound; ++i) {
+					++c;
+					temp += *c;
+				}
+				temp.deleteLastChar();
+				--c;
+			}
 
 			lines.push_back(temp);
 			temp.clear();
@@ -310,6 +480,27 @@ Common::Rect Font::getCharacterSourceRect(char chr) const {
 					offset = -1;
 				}
 				break;
+			case '\xc7':
+				offset = _uppercaseCWithCedillaOffset;
+				break;
+			case '\xfb':
+				offset = _uWithCircumflexOffset;
+				break;
+			case '\xef':
+				offset = _iWithDiaeresisOffset;
+				break;
+			case '\x80':
+				offset = _euroOffset;
+				break;
+			case '\xc5':
+				offset = _uppercaseAWithDotOffset;
+				break;
+			case '\xe5':
+				offset = _aWithDotOffset;
+				break;
+			case '\x9c':
+				offset = _oeLigatureOffset;
+				break;
 			default:
 				offset = -1;
 				break;
@@ -377,8 +568,37 @@ Common::Rect Font::getCharacterSourceRect(char chr) const {
 		case '/':
 			offset = _slashOffset;
 			break;
+		// ASCII punctuation whose glyphs were added in nancy10. These are < 128,
+		// so they belong here rather than in the extended-ASCII switch above.
+		case '_':
+			offset = _underscoreOffset;
+			break;
+		case '#':
+			offset = _hashOffset;
+			break;
+		case '$':
+			offset = _dollarOffset;
+			break;
+		case '<':
+			offset = _lessThanOffset;
+			break;
+		case '>':
+			offset = _greaterThanOffset;
+			break;
+		case '{':
+			offset = _leftCurlyBracketOffset;
+			break;
+		case '}':
+			offset = _rightCurlyBracketOffset;
+			break;
+		// ASCII punctuation whose glyphs were added in nancy15
+		case '^':
+			offset = _caretOffset;
+			break;
+		case '@':
+			offset = _atSignOffset;
+			break;
 		default:
-			offset = -1;
 			break;
 		}
 	}

@@ -4,6 +4,7 @@ MODULE_OBJS := \
 	actor.o \
 	akos.o \
 	base-costume.o \
+	base-costume-optimised.o \
 	bomp.o \
 	boxes.o \
 	camera.o \
@@ -28,6 +29,7 @@ MODULE_OBJS := \
 	he/script_v70he.o \
 	he/sound_he.o \
 	help.o \
+	hotspots.o \
 	imuse/imuse.o \
 	imuse/imuse_part.o \
 	imuse/imuse_player.o \
@@ -99,12 +101,23 @@ MODULE_OBJS := \
 ifdef USE_IMGUI
 MODULE_OBJS += \
 	debugger/debugtools.o \
-	debugger/editor.o
+	debugger/editor.o \
+	debugger/explorer.o \
+	debugger/file.o \
+	debugger/resource.o
 endif
 
-ifdef USE_ARM_COSTUME_ASM
+ifdef USE_M68K_COSTUME_ASM
 MODULE_OBJS += \
-	proc3ARM.o
+	m68k/bylerledecode_classic.o \
+	m68k/bylerledecode_mode0.o \
+	m68k/bylerledecode_mode1.o \
+	m68k/bylerledecode_mode3.o \
+	m68k/bylerledecode_scaled_mode0.o \
+	m68k/bylerledecode_scaled_mode0_smask.o \
+	m68k/bylerledecode_scaled_mode1.o \
+	m68k/bylerledecode_scaled_mode1_smask.o \
+	m68k/bylerledecode_scaled_mode3.o
 endif
 
 ifdef ENABLE_SCUMM_7_8
@@ -130,16 +143,70 @@ MODULE_OBJS += \
 	imuse_digi/dimuse_utils.o \
 	imuse_digi/dimuse_wave.o \
 	imuse_digi/dimuse_waveout.o \
-	insane/insane.o \
-	insane/insane_ben.o \
-	insane/insane_enemy.o \
-	insane/insane_scenes.o \
-	insane/insane_iact.o \
+	insane/saveload.o \
+	insane/ft/insane.o \
+	insane/ft/insane_ben.o \
+	insane/ft/insane_enemy.o \
+	insane/ft/insane_scenes.o \
+	insane/ft/insane_iact.o \
+	insane/mortimer/campaign.o \
+	insane/mortimer/castle.o \
+	insane/mortimer/dialogs.o \
+	insane/mortimer/flight.o \
+	insane/mortimer/interview.o \
+	insane/mortimer/movie.o \
+	insane/mortimer/mortimer.o \
+	insane/mortimer/saveload.o \
+	insane/mortimer/scores.o \
+	insane/mortimer/text.o \
+	insane/rebel/rebel_audio.o \
+	insane/rebel/rebel_gamepad.o \
+	insane/rebel/rebel_touch.o \
+	insane/rebel1/rebel.o \
+	insane/rebel1/releases.o \
+	insane/rebel1/audio.o \
+	insane/rebel1/iact.o \
+	insane/rebel1/levels.o \
+	insane/rebel1/menu.o \
+	insane/rebel1/render.o \
+	insane/rebel1/runlevels.o \
+	insane/rebel1/saveload.o \
+	insane/rebel2/rebel.o \
+	insane/rebel2/releases.o \
+	insane/rebel2/audio.o \
+	insane/rebel2/iact.o \
+	insane/rebel2/levels.o \
+	insane/rebel2/mac_archive.o \
+	insane/rebel2/menu.o \
+	insane/rebel2/render.o \
+	insane/rebel2/runlevels.o \
 	smush/codec1.o \
 	smush/codec20.o \
 	smush/codec37.o \
 	smush/codec47.o \
-	smush/smush_player.o
+	smush/saud.o \
+	smush/saud_stream.o \
+	smush/smush_player.o \
+	smush/rebel/codec_ra1.o \
+	smush/rebel/codec_ra2.o \
+	smush/rebel/font_rebel2.o \
+	smush/rebel/smush_multi_font.o \
+	smush/rebel/smush_player_rebel.o \
+	smush/rebel/smush_player_ra1.o \
+	smush/rebel/smush_player_ra2.o
+
+ifdef ENABLE_REBEL2_PSX
+MODULE_OBJS += \
+	insane/rebel2/psx/audio.o \
+	insane/rebel2/psx/level1.o \
+	insane/rebel2/psx/level2.o \
+	insane/rebel2/psx/menu.o \
+	insane/rebel2/psx/model.o \
+	insane/rebel2/psx/psx.o \
+	insane/rebel2/psx/resource.o \
+	insane/rebel2/psx/ui.o \
+	insane/rebel2/psx/video.o
+endif
 
 ifdef USE_ARM_SMUSH_ASM
 MODULE_OBJS += \
@@ -151,6 +218,11 @@ endif
 ifdef USE_ARM_GFX_ASM
 MODULE_OBJS += \
 	gfxARM.o
+endif
+
+ifdef USE_M68K_GFX_ASM
+MODULE_OBJS += \
+	gfxM68K.o
 endif
 
 ifdef ENABLE_HE

@@ -19,8 +19,14 @@
  *
  */
 
+#ifndef FREESCAPE_DARK_H
+#define FREESCAPE_DARK_H
+
 #include "audio/mixer.h"
 #include "common/array.h"
+#include "freescape/music.h"
+#include "freescape/games/dark/c64.music.h"
+#include "freescape/games/dark/c64.sfx.h"
 
 namespace Freescape {
 
@@ -49,6 +55,7 @@ enum DarkFontSize {
 class DarkEngine : public FreescapeEngine {
 public:
 	DarkEngine(OSystem *syst, const ADGameDescription *gd);
+	~DarkEngine();
 
 	uint32 _initialEnergy;
 	uint32 _initialShield;
@@ -58,6 +65,7 @@ public:
 	void initKeymaps(Common::Keymap *engineKeyMap, Common::Keymap *infoScreenKeyMap, const char *target) override;
 	void initGameState() override;
 	void borderScreen() override;
+	bool triggerWinCondition() override;
 	bool checkIfGameEnded() override;
 	void endGame() override;
 
@@ -76,7 +84,9 @@ public:
 	void loadAssetsDOSDemo() override;
 	void loadAssetsC64FullGame() override;
 	void loadAssetsAmigaFullGame() override;
+	Common::SeekableReadStream *openAmigaExecutable();
 	void loadAssetsAtariFullGame() override;
+	Common::SeekableReadStream *openAtariExecutable();
 
 	void loadAssetsCPCFullGame() override;
 
@@ -91,21 +101,71 @@ public:
 	void drawBinaryClock(Graphics::Surface *surface, int xPosition, int yPosition, uint32 front, uint32 back);
 	void drawIndicator(Graphics::Surface *surface, int xPosition, int yPosition);
 
+	Common::Array<Graphics::ManagedSurface *> _indicatorsIndexed;
+	void loadIndicatorsDOS(Common::SeekableReadStream *file);
+	void updateIndicatorsDOS(const byte *palette);
+
 	void drawSensorShoot(Sensor *sensor) override;
 	void drawDOSUI(Graphics::Surface *surface) override;
 	void drawC64UI(Graphics::Surface *surface) override;
 	void drawZXUI(Graphics::Surface *surface) override;
 	void drawCPCUI(Graphics::Surface *surface) override;
 	void drawAmigaAtariSTUI(Graphics::Surface *surface) override;
+	void drawC64Compass(Graphics::Surface *surface);
 
 	Font _fontBig;
 	Font _fontMedium;
 	Font _fontSmall;
+	Common::Array<Graphics::ManagedSurface *> _cpcIndicators;
+	Common::Array<Graphics::ManagedSurface *> _cpcJetpackIndicators;
+	Common::Array<Graphics::ManagedSurface *> _cpcActionIndicators;
+	uint32 _cpcActionIndicatorUntilMillis;
+	Common::Array<Graphics::ManagedSurface *> _c64ModeFrames;
+
+	// Dark Side Amiga stores the grounded jetpack indicator states as raw
+	// 4-plane bitplane data. The executable drives those frames through a tiny
+	// fixed color ramp, so the renderer keeps the raw planes and applies a
+	// hardcoded palette at draw time.
+	// The Atari ST release carries byte-identical sprite data, $E052 below the
+	// Amiga addresses, so one set of loaders serves both.
+	static const int kAtariSpriteDelta = 0xE052;
+
+	Common::Array<Common::Array<byte>> _jetpackTransitionFrames;
+	Common::Array<byte> _jetpackCrouchFrame;
+	Common::Array<Graphics::ManagedSurface *> _amigaCompassYawFrames;
+	Graphics::ManagedSurface *_amigaCompassPitchMarker;
+	Common::Array<Graphics::ManagedSurface *> _amigaCompassNeedleFrames;
+	Common::Array<Graphics::ManagedSurface *> _amigaCompassLeftFrames;
+	Common::Array<Graphics::ManagedSurface *> _amigaCompassRightFrames;
+	bool _amigaCompassYawPhaseInitialized;
+	int _amigaCompassYawPhase;
+	int _amigaCompassYawLastUpdateTick;
+	bool _jetpackIndicatorStateInitialized;
+	bool _jetpackIndicatorLastFlyMode;
+	int _jetpackIndicatorTransitionFrame;
+	int _jetpackIndicatorTransitionDirection;
+	uint32 _jetpackIndicatorNextFrameMillis;
+	void loadJetpackRawFrames(Common::SeekableReadStream *file, int delta);
+	void loadAmigaIndicatorSprites(Common::SeekableReadStream *file, byte *palette, int delta);
+	void loadAmigaCompass(Common::SeekableReadStream *file, byte *palette, int delta);
+	void drawAmigaCompass(Graphics::Surface *surface);
+	void drawAmigaAmbientIndicators(Graphics::Surface *surface);
+	void drawJetpackIndicator(Graphics::Surface *surface);
+
 	int _soundIndexRestoreECD;
 	int _soundIndexDestroyECD;
 	Audio::SoundHandle _soundFxHandleJetpack;
 
-	Common::Array<byte> _musicData; // HDSMUSIC.AM TEXT segment (Amiga)
+	DarkSideC64SFXPlayer *_playerC64Sfx;
+	MusicPlayer *_playerMusic;
+	bool _c64UseSFX;
+	bool _c64CompassInitialized;
+	int _c64CompassPosition;
+	Common::Array<byte> _c64CompassTable;
+
+	void toggleC64Sound();
+
+	Common::Array<byte> _musicData; // DSMUSIC.AM (Amiga) or DSMUSIC2.ST (Atari ST)
 
 	void drawString(const DarkFontSize size, const Common::String &str, int x, int y, uint32 primaryColor, uint32 secondaryColor, uint32 backColor, Graphics::Surface *surface);
 	void drawInfoMenu() override;
@@ -121,8 +181,16 @@ private:
 	bool tryDestroyECD(int index);
 	bool tryDestroyECDFullGame(int index);
 	void addWalls(Area *area);
+	void loadCPCIndicator(Common::SeekableReadStream *file, uint32 offset, Common::Array<Graphics::ManagedSurface *> &target);
+	void loadCPCIndicatorData(const byte *data, int widthBytes, int height, Common::Array<Graphics::ManagedSurface *> &target);
+	void loadCPCIndicators(Common::SeekableReadStream *file);
+	void drawC64ModeIndicator(Graphics::Surface *surface);
+	void drawCPCSprite(Graphics::Surface *surface, const Graphics::ManagedSurface *indicator, int xPosition, int yPosition);
+	void drawCPCIndicator(Graphics::Surface *surface, int xPosition, int yPosition);
 	void drawVerticalCompass(Graphics::Surface *surface, int x, int y, float angle, uint32 color);
 	void drawHorizontalCompass(int x, int y, float angle, uint32 front, uint32 back, Graphics::Surface *surface);
 };
 
 }
+
+#endif // FREESCAPE_DARK_H

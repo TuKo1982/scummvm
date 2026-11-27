@@ -46,12 +46,15 @@ VideoPlayer::Properties::Properties() : type(kVideoTypeTry), sprite(Draw::kFront
 	startFrame(-1), lastFrame(-1), endFrame(-1), forceSeek(false),
 	breakKey(kShortKeyEscape), palCmd(8), palStart(0), palEnd(255), palFrame(-1),
 	noBlock(false), loop(false), fade(false), waitEndFrame(true),
-	hasSound(false), canceled(false), noWaitSound(false), slot(-1), reuseSlotWitSameFilename(false) {
+	hasSound(false), canceled(false), slot(-1), reuseSlotWitSameFilename(false) {
 
 }
 
 
-VideoPlayer::Video::Video() : decoder(nullptr), live(false), highColorMap(nullptr) {
+VideoPlayer::Video::Video() : decoder(nullptr), sequencesLoaded(false),
+	doubleVideoDestX(0), doubleVideoDestY(0), doubleVideo(false),
+	live(false), useBackSurface(false), autoUpdate(false),
+	highColorMap(nullptr) {
 }
 
 bool VideoPlayer::Video::isEmpty() const {
@@ -63,13 +66,21 @@ void VideoPlayer::Video::close() {
 
 	decoder = nullptr;
 	fileName.clear();
+	sequences.clear();
+	sequencesLoaded = false;
 	surface.reset();
+	tmpSurfDouble.reset();
+	doubleVideoDestX = 0;
+	doubleVideoDestY = 0;
+	doubleVideo = false;
 
 	tmpSurfBppConversion.reset();
 	delete highColorMap;
 	highColorMap = nullptr;
 
 	live = false;
+	useBackSurface = false;
+	autoUpdate = false;
 }
 
 
@@ -173,6 +184,10 @@ int VideoPlayer::openVideo(bool primary, const Common::String &file, Properties 
 		if (!(video->decoder = openVideo(file, properties)))
 			return -1;
 
+		if (!(properties.flags & kFlagNoVideo) && !video->decoder->hasVideo()
+				&& (_vm->getGameType() == kGameTypeAdibou2 || _vm->getGameType() == kGameTypeAdi4)) // TODO: May be needed by other games
+			_vm->_draw->blitInvalidated();
+
 		if (video->decoder->hasVideo() && !(properties.flags & kFlagNoVideo) &&
 		    (video->decoder->isPaletted() != !_vm->isTrueColor())) {
 			if (properties.switchColorMode) {
@@ -187,6 +202,9 @@ int VideoPlayer::openVideo(bool primary, const Common::String &file, Properties 
 
 		// Set the filename
 		video->fileName = file;
+
+		video->useBackSurface = (properties.flags & kFlagNoVideo) ||
+								(!(properties.flags & 0x200) && !(properties.flags & kFlagOtherSurface));
 
 		if (_vm->getGameType() == kGameTypeAdibou2 || _vm->getGameType() == kGameTypeAdi4)
 			_noCursorSwitch = true; // For Adibou2, we always want to see the cursor while a video is playing.
@@ -227,14 +245,12 @@ int VideoPlayer::openVideo(bool primary, const Common::String &file, Properties 
 			bool screenSize = properties.flags & kFlagScreenSurface;
 
 			if (ownSurf) {
-				uint16 height = screenSize ? _vm->_width  : video->decoder->getWidth();
-				uint16 width = screenSize ? _vm->_height : video->decoder->getHeight();
+				uint16 width = screenSize ? _vm->_width  : video->decoder->getWidth();
+				uint16 height = screenSize ? _vm->_height : video->decoder->getHeight();
 
 				if (height > 0 && width > 0) {
 					_vm->_draw->_spritesArray[properties.sprite] =
-						_vm->_video->initSurfDesc(screenSize ? _vm->_width  : video->decoder->getWidth(),
-												  screenSize ? _vm->_height : video->decoder->getHeight(), 0,
-												  0);
+						_vm->_video->initSurfDesc(width, height, 0, 0);
 				} else {
 					warning("VideoPlayer::openVideo() file=%s:"
 							"Invalid surface dimensions (%dx%d)", file.c_str(), width, height);
@@ -255,23 +271,45 @@ int VideoPlayer::openVideo(bool primary, const Common::String &file, Properties 
 				if (properties.sprite == Draw::kBackSurface)
 					video->surface = _vm->_draw->_backSurface;
 
+				video->doubleVideo = (_vm->_draw->_renderFlags & RENDERFLAG_DOUBLEVIDEO) ||
+									 ((properties.flags & kFlagUseBackSurfaceContentOrDoubleVideo) &&
+									  _vm->getGameType() == kGameTypeAdi4); // TODO: May be needed by other games
+
+				if (video->doubleVideo) {
+					video->doubleVideo = true;
+					video->tmpSurfDouble = _vm->_video->initSurfDesc(
+						video->decoder->getWidth(), video->decoder->getHeight(), 0, 0);
+				}
+
+				Surface *decodeTarget = video->doubleVideo ? video->tmpSurfDouble.get() : video->surface.get();
+
 				if (video->decoder->isPaletted() && video->surface->getBPP() > 1) {
+					// The decoder will write into the temporary surface used for high color conversion
 					video->tmpSurfBppConversion.reset(new Graphics::Surface());
-					video->tmpSurfBppConversion->create(video->surface->getWidth(),
-														video->surface->getHeight(),
+					video->tmpSurfBppConversion->create(decodeTarget->getWidth(),
+														decodeTarget->getHeight(),
 														video->decoder->getPixelFormat());
 
 					if (!video->highColorMap)
 						video->highColorMap = new uint32[256];
+
+					bool useSpecialBlackWhiteValues = _vm->getGameType() == kGameTypeAdibou2 || _vm->getGameType() == kGameTypeAdi4;
 					Surface::computeHighColorMap(video->highColorMap,
 												 video->decoder->getPalette(),
 												 _vm->getPixelFormat(),
-												 _vm->getGameType() == kGameTypeAdibou2);
+												 useSpecialBlackWhiteValues);
 					video->decoder->setSurfaceMemory(video->tmpSurfBppConversion->getPixels(),
 													 video->tmpSurfBppConversion->w,
 													 video->tmpSurfBppConversion->h,
 													 video->tmpSurfBppConversion->format.bytesPerPixel);
+				} else if (video->doubleVideo) {
+					// The decoder will write into the temporary surface used for doubling pixels
+					video->decoder->setSurfaceMemory(video->tmpSurfDouble->getData(),
+													 video->tmpSurfDouble->getWidth(),
+													 video->tmpSurfDouble->getHeight(),
+													 video->tmpSurfDouble->getBPP());
 				} else {
+					// The decoder will write into the target surface
 					video->decoder->setSurfaceMemory(video->surface->getData(),
 													 video->surface->getWidth(),
 													 video->surface->getHeight(),
@@ -296,10 +334,16 @@ int VideoPlayer::openVideo(bool primary, const Common::String &file, Properties 
 		}
 	}
 
-	video->decoder->setXY(properties.x, properties.y);
+	if (video->doubleVideo) {
+		video->doubleVideoDestX = (properties.x > 0) ? properties.x : 0;
+		video->doubleVideoDestY = (properties.y > 0) ? properties.y : 0;
+		video->decoder->setXY(0, 0);
+	} else {
+		video->decoder->setXY(properties.x, properties.y);
+	}
 
 	if (primary)
-		_needBlit = (properties.flags & kFlagUseBackSurfaceContent) && (properties.sprite == Draw::kFrontSurface);
+		_needBlit = (properties.flags & kFlagUseBackSurfaceContentOrDoubleVideo) && (properties.sprite == Draw::kFrontSurface);
 
 	properties.hasSound = video->decoder->hasSound();
 
@@ -446,9 +490,6 @@ bool VideoPlayer::play(int slot, Properties &properties) {
 		//       Except for Urban Runner, Bambou and Adibou2 where it leads to glitches
 		properties.breakKey = kShortKeyEscape;
 
-	if (_vm->_draw->_renderFlags & RENDERFLAG_DOUBLEVIDEO)
-		video->decoder->setDouble(true);
-
 	while (!lastFrameReached(*video, properties)) {
 
 		if ((_vm->getGameType() == kGameTypeAdibou2 || _vm->getGameType() == kGameTypeAdi4) && video->live) {
@@ -456,10 +497,11 @@ bool VideoPlayer::play(int slot, Properties &properties) {
 									video->decoder->getNbFramesPastEnd();
 		}
 
+		_vm->_draw->updateAnimatedCursor();
+
 		bool playFrameResult = playFrame(slot, properties);
 		if ((_vm->getGameType() == kGameTypeAdibou2 || _vm->getGameType() == kGameTypeAdi4) &&
-				!playFrameResult &&
-				slot < kLiveVideoSlotCount) {
+				!playFrameResult) {
 			_vm->_util->processInput();
 			_vm->_video->retrace();
 			_vm->_util->delay(5);
@@ -488,9 +530,6 @@ bool VideoPlayer::play(int slot, Properties &properties) {
 			waitEndFrame(slot);
 	}
 
-	if (_vm->_draw->_renderFlags & RENDERFLAG_DOUBLEVIDEO)
-		video->decoder->setDouble(false);
-
 	evalBgShading(*video);
 
 	return true;
@@ -508,6 +547,73 @@ void VideoPlayer::waitEndFrame(int slot, bool onlySound) {
 
 		_vm->_util->delay(waitTime);
 	}
+}
+
+void VideoPlayer::loadSequences(int slot) {
+	Video *video = getVideoBySlot(slot);
+	if (!video || video->sequencesLoaded)
+		return;
+
+	video->sequencesLoaded = true;
+	video->sequences.clear();
+
+	Common::String vmsFilename = Util::setExtension(video->fileName, ".VMS");
+
+	// The ".VMS" file holds three arrays of 16-bit values: the sequence IDs, their start frames and end frames
+	Common::SeekableReadStream *vms = _vm->_dataIO->getFile(vmsFilename);
+	if (vms) {
+		uint32 count = vms->size() / 6;
+		video->sequences.resize(count);
+		for (uint32 i = 0; i < count; i++)
+			video->sequences[i].id = vms->readSint16LE();
+		for (uint32 i = 0; i < count; i++)
+			video->sequences[i].startFrame = vms->readSint16LE();
+		for (uint32 i = 0; i < count; i++)
+			video->sequences[i].endFrame = vms->readSint16LE();
+
+		delete vms;
+	} else
+		warning("VideoPlayer::loadSequences(): No sequences file for video \"%s\"", video->fileName.c_str());
+
+	Common::String keyFilename = Util::setExtension(video->fileName, ".KEY");
+	Common::SeekableReadStream *keyFrames = _vm->_dataIO->getFile(keyFilename);
+	if (keyFrames)
+		video->decoder->loadKeyFrames(keyFrames);
+
+	debugC(1, kDebugVideo, "VideoPlayer::loadSequences(): %u sequences loaded for %s, %s key frames",
+		   video->sequences.size(), video->fileName.c_str(), keyFrames != nullptr ? "with" : "without");
+}
+
+bool VideoPlayer::findSequence(int slot, int16 id, int32 &startFrame, int32 &endFrame) const {
+	const Video *video = getVideoBySlot(slot);
+	if (!video)
+		return false;
+
+	for (const Sequence &sequence : video->sequences) {
+		if (sequence.id == id) {
+			startFrame = sequence.startFrame;
+			endFrame   = sequence.endFrame;
+			return true;
+		}
+	}
+
+	return false;
+}
+
+void VideoPlayer::seek(int slot, int32 frame) {
+	Video *video = getVideoBySlot(slot);
+	if (!video || !video->decoder)
+		return;
+
+	video->decoder->safeSeekFromPreviousFullFrame(frame);
+}
+
+void VideoPlayer::stopSound(int slot) {
+	Video *video = getVideoBySlot(slot);
+	if (!video || !video->decoder)
+		return;
+
+	video->decoder->disableSound();
 }
 
 int32 VideoPlayer::getExpectedFrameFromCurrentTime(int slot) {
@@ -537,6 +643,8 @@ void VideoPlayer::liveVideosLoop() {
 	if (timeKey - _lastLiveVideosLoopCall < 2)
 		return;
 
+	_vm->_draw->updateAnimatedCursor();
+
 	_lastLiveVideosLoopCall = timeKey;
 
 	for (int slot = 0; slot < kLiveVideoSlotCount; slot++) {
@@ -546,6 +654,14 @@ void VideoPlayer::liveVideosLoop() {
 			playFrame(slot, video->properties);
 		}
 	}
+}
+
+void VideoPlayer::setAutoUpdate(int slot, bool value) {
+	Video *video = getVideoBySlot(slot);
+	if (!video)
+		return;
+
+	video->autoUpdate = value;
 }
 
 void VideoPlayer::updateVideos(bool force, int exceptSlot) {
@@ -562,7 +678,7 @@ void VideoPlayer::updateVideos(bool force, int exceptSlot) {
 
 			Video *video = getVideoBySlot(i);
 			if (video) {
-				WRITE_VAR(53 + i, video->decoder->getCurFrame() + video->decoder->getNbFramesPastEnd());
+				WRITE_VAR(53 + i, video->decoder->getCurFrame() + video->decoder->getNbFramesPastEnd() + 1);
 			}
 		}
 
@@ -587,8 +703,7 @@ void VideoPlayer::updateVideo(int slot, bool force) {
 	}
 
 	if (_vm->getGameType() == kGameTypeAdibou2 || _vm->getGameType() == kGameTypeAdi4) {
-		if (video->decoder->hasVideo() &&
-			!video->properties.noWaitSound)
+		if ((video->decoder->hasVideoData() && !video->useBackSurface) || !video->autoUpdate)
 			return;
 
 		video->properties.startFrame = video->decoder->getCurFrame();
@@ -635,7 +750,7 @@ void VideoPlayer::updateVideo(int slot, bool force) {
 
 	if ((_vm->getGameType() == kGameTypeAdibou2 || _vm->getGameType() == kGameTypeAdi4)
 			&& slot < kVideoSlotWithCurFrameVarCount)
-		WRITE_VAR(53 + slot, video->decoder->getCurFrame() + video->decoder->getNbFramesPastEnd());
+		WRITE_VAR(53 + slot, video->decoder->getCurFrame() + video->decoder->getNbFramesPastEnd() + 1);
 
 	if (video->properties.fade) {
 		_vm->_palAnim->fade(_vm->_global->_pPaletteDesc, -2, 0);
@@ -662,14 +777,17 @@ bool VideoPlayer::playFrame(int slot, Properties &properties) {
 		if (properties.startFrame != -1) {
 			// Seek into the middle of the video
 
-			if (video->decoder->hasSound()) {
+			if (_vm->getGameType() == kGameTypeAdi4) {
+				// Always use safe seeking, which ensures the image is complete and
+				// is able to restart sound from anywhere in the video
+				video->decoder->safeSeekFromPreviousFullFrame(properties.startFrame + 1);
+			} else if (video->decoder->hasSound()) {
 				// But there's sound
 
 				if (properties.forceSeek) {
 					// And we force seeking => Seek
-
-					video->decoder->disableSound();
-					video->decoder->seek(properties.startFrame + 1, SEEK_SET, true);
+						video->decoder->disableSound();
+						video->decoder->seek(properties.startFrame + 1, SEEK_SET, true);
 				}
 
 			} else
@@ -717,18 +835,32 @@ bool VideoPlayer::playFrame(int slot, Properties &properties) {
 	}
 
 	const Graphics::Surface *surface = video->decoder->decodeNextFrame();
+	const Common::List<Common::Rect> &dirtyRects = video->decoder->getDirtyRects();
 	if (surface != nullptr && surface->w > 0 && surface->h > 0 && video->decoder->isPaletted() && video->surface && video->surface->getBPP() > 1) {
-		int16 x = 0;
-		int16 y = 0;
-		int16 width = 0;
-		int16 height = 0;
-		if (video->decoder->getFrameCoords(video->decoder->getCurFrame(), x, y, width, height)
-				&& x >= 0 && y >= 0 && width > 0 && height > 0) {
-			Graphics::crossBlitMap(video->surface->getData(x, y), static_cast<const byte *>(surface->getBasePtr(x, y)),
-								   video->surface->getWidth() * video->surface->getBPP(),
+		// High color conversion from paletted
+		Surface *bppTarget = (video->doubleVideo && video->tmpSurfDouble) ? video->tmpSurfDouble.get() : video->surface.get();
+		for (Common::Rect rect : dirtyRects) {
+			rect.clip(Common::Rect(surface->w, surface->h));
+			rect.clip(Common::Rect(bppTarget->getWidth(), bppTarget->getHeight()));
+			if (rect.isEmpty())
+				continue;
+
+			Graphics::crossBlitMap(bppTarget->getData(rect.left, rect.top),
+								   static_cast<const byte *>(surface->getBasePtr(rect.left, rect.top)),
+								   bppTarget->getWidth() * bppTarget->getBPP(),
 								   surface->pitch,
-								   width, height,
-								   video->surface->getBPP(), video->highColorMap);
+								   rect.width(), rect.height(),
+								   bppTarget->getBPP(), video->highColorMap);
+		}
+	}
+
+	if (video->doubleVideo && video->tmpSurfDouble && video->surface) {
+		// Double the video
+		for (Common::List<Common::Rect>::const_iterator rect = dirtyRects.begin(); rect != dirtyRects.end(); ++rect) {
+			video->surface->blitScaled(*video->tmpSurfDouble,
+				rect->left, rect->top, rect->right - 1, rect->bottom - 1,
+				video->doubleVideoDestX + rect->left * 2,
+				video->doubleVideoDestY + rect->top * 2, 2);
 		}
 	}
 
@@ -765,22 +897,37 @@ bool VideoPlayer::playFrame(int slot, Properties &properties) {
 				_vm->_draw->_applyPal = true;
 		}
 
-		const Common::List<Common::Rect> &dirtyRects = video->decoder->getDirtyRects();
-
 		if (modifiedPal && (properties.palCmd == 8) && (video->surface == _vm->_draw->_backSurface))
 			_vm->_video->setFullPalette(_vm->_global->_pPaletteDesc);
 
 		if (video->surface == _vm->_draw->_backSurface) {
 
-			for (Common::List<Common::Rect>::const_iterator rect = dirtyRects.begin(); rect != dirtyRects.end(); ++rect)
-				_vm->_draw->invalidateRect(rect->left + ignoreBorder, rect->top, rect->right - 1, rect->bottom - 1);
+			for (Common::List<Common::Rect>::const_iterator rect = dirtyRects.begin(); rect != dirtyRects.end(); ++rect) {
+				if (video->doubleVideo) {
+					_vm->_draw->invalidateRect(
+						video->doubleVideoDestX + (rect->left + ignoreBorder) * 2,
+						video->doubleVideoDestY + rect->top * 2,
+						video->doubleVideoDestX + rect->right * 2 - 1,
+						video->doubleVideoDestY + rect->bottom * 2 - 1);
+				} else {
+					_vm->_draw->invalidateRect(rect->left + ignoreBorder, rect->top, rect->right - 1, rect->bottom - 1);
+				}
+			}
 			if (!video->live)
 				_vm->_draw->blitInvalidated();
 
 		} else if (video->surface == _vm->_draw->_frontSurface) {
-			for (Common::List<Common::Rect>::const_iterator rect = dirtyRects.begin(); rect != dirtyRects.end(); ++rect)
-				_vm->_video->dirtyRectsAdd(rect->left + ignoreBorder, rect->top, rect->right - 1, rect->bottom - 1);
-
+			for (Common::List<Common::Rect>::const_iterator rect = dirtyRects.begin(); rect != dirtyRects.end(); ++rect) {
+				if (video->doubleVideo) {
+					_vm->_video->dirtyRectsAdd(
+						video->doubleVideoDestX + (rect->left + ignoreBorder) * 2,
+						video->doubleVideoDestY + rect->top * 2,
+						video->doubleVideoDestX + rect->right * 2 - 1,
+						video->doubleVideoDestY + rect->bottom * 2 - 1);
+				} else {
+					_vm->_video->dirtyRectsAdd(rect->left + ignoreBorder, rect->top, rect->right - 1, rect->bottom - 1);
+				}
+			}
 		}
 
 		if (!video->live && ((video->decoder->getCurFrame() - 1) == properties.startFrame))
@@ -1003,6 +1150,14 @@ Common::SeekableReadStream *VideoPlayer::getEmbeddedFile(const Common::String &f
 	return video->decoder->getEmbeddedFile(fileName);
 }
 
+bool VideoPlayer::getFrameCoords(int slot, int16 frame, int16 &x, int16 &y, int16 &width, int16 &height) const {
+	const Video *video = getVideoBySlot(slot);
+	if (!video)
+		return false;
+
+	return video->decoder->getFrameCoords(frame, x, y, width, height);
+}
+
 int32 VideoPlayer::getSubtitleIndex(int slot) const {
 	const Video *video = getVideoBySlot(slot);
 	if (!video)
@@ -1027,8 +1182,11 @@ void VideoPlayer::writeVideoInfo(const Common::String &file, uint16 varX, uint16
 		width  = video.decoder->getWidth();
 		height = video.decoder->getHeight();
 
-		if (VAR_OFFSET(varX) == 0xFFFFFFFF)
-			video.decoder->getFrameCoords(1, x, y, width, height);
+		if (_vm->getGameType() != kGameTypeAdibou2 && _vm->getGameType() != kGameTypeAdi4) {
+			// Note: not found in Adibou2/Adi4 disasm, and cause video gltiches
+			if (VAR_OFFSET(varX) == 0xFFFFFFFF)
+				video.decoder->getFrameCoords(1, x, y, width, height);
+		}
 
 		WRITE_VAR_OFFSET(varX     , x);
 		WRITE_VAR_OFFSET(varY     , y);

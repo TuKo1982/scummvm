@@ -19,6 +19,10 @@
  *
  */
 
+#ifndef VIDEO_4XM_DECODER_H
+#define VIDEO_4XM_DECODER_H
+
+#include "common/ptr.h"
 #include "video/video_decoder.h"
 
 namespace Video {
@@ -31,6 +35,8 @@ namespace Video {
  */
 class FourXMDecoder : public Video::VideoDecoder {
 public:
+	~FourXMDecoder();
+
 	bool loadStream(Common::SeekableReadStream *stream) override;
 	bool useAudioSync() const override { return false; }
 
@@ -42,17 +48,24 @@ private:
 
 	class FourXMVideoTrack;
 	class FourXMAudioTrack;
+	class FourXMRawVideoTrack;
+	class FourXMRawAudioTrack;
 
 	void readList(uint32 size);
 	void decodeNextFrameImpl();
+	bool loadRawStream();
 
 	uint32 _dataRate = 0;
 	Common::Rational _frameRate;
-	Common::SeekableReadStream *_stream;
+	Common::ScopedPtr<Common::SeekableReadStream> _stream;
 	Common::Array<Frame> _frames;
 	uint _curFrame = 0;
 	FourXMVideoTrack *_video = nullptr;
 	FourXMAudioTrack *_audio = nullptr;
+	FourXMRawVideoTrack *_rawVideo = nullptr;
+	FourXMRawAudioTrack *_rawAudio = nullptr;
 };
 
 } // namespace Video
+
+#endif // VIDEO_4XM_DECODER_H

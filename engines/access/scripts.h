@@ -32,8 +32,8 @@ class AccessEngine;
 class Scripts;
 
 #define SCRIPT_START_BYTE 0xE0
-#define ROOM_SCRIPT 2000
 #define INIT_ROOM_SCRIPT 1000
+#define ROOM_SCRIPT 2000
 
 typedef void(Scripts::*ScriptMethodPtr)();
 
@@ -42,6 +42,7 @@ class Scripts : public Manager {
 
 private:
 	int _specialFunction;
+	int _scriptCommand;
 
 	void clearWatch();
 	void printWatch();
@@ -49,9 +50,15 @@ private:
 protected:
 	Resource *_resource;
 	Common::SeekableReadStream *_data;
-	ScriptMethodPtr COMMAND_LIST[100];
+	//ScriptMethodPtr _opcodes[100];
+	Common::Array<Common::SharedPtr<Common::Functor0<void>>> _opcodes;
 
-	virtual void executeSpecial(int commandIndex, int param1, int param2) = 0;
+	// Game variables only ever used from inside scripts
+	Common::Point _charsOrg, _texsOrg;
+	int _choice;
+	int32 _choiceStart;
+
+	virtual bool executeSpecial(int commandIndex, int param1, int param2) = 0;
 	virtual void executeCommand(int commandIndex);
 
 	void charLoop();
@@ -80,23 +87,23 @@ protected:
 	void cmdAddScore();
 	void cmdSetInventory();
 	void cmdCheckInventory();
-	void cmdSetTex();
+	void cmdSetPlayerCoords();
 	void cmdNewRoom();
 	void cmdConverse();
 	void cmdCheckFrame();
 	void cmdCheckAnim();
 	void cmdSnd();
 	void cmdRetNeg();
+	void cmdBD();
 	void cmdCheckLoc();
 	void cmdSetAnim();
 	void cmdDispInv_v1();
-	void cmdDispInv_v2();
 	void cmdSetAbout();
 	void cmdSetTimer();
 	void cmdCheckTimer();
 	void cmdJumpGoto();
 	void cmdSetTravel();
-	void cmdSetVideo();
+	void cmdSetVideo_v1();
 	void cmdPlayVideo();
 	void cmdPlotImage();
 	void cmdSetDisplay();
@@ -126,7 +133,7 @@ protected:
 	void cmdPlayVideoSound();
 	void cmdPrintWatch();
 	void cmdDispAbout();
-	void cmdPushLocation();
+
 	void cmdPushLocation_v1();
 	void cmdCheckTravel();
 	void cmdBlock();
@@ -136,46 +143,45 @@ protected:
 	void cmdFadeOut();
 	void cmdEndVideo();
 	void cmdHelp_v1();
-	void cmdHelp_v2();
-	void cmdCycleBack();
-	void cmdSetHelp();
+
 public:
 	int _sequence;
 	bool _endFlag;
 	int _returnCode;
-	int _scriptCommand;
-	int _choice;
-	int32 _choiceStart;
-	Common::Point _charsOrg, _texsOrg;
+
+	int _continuenceType;  // Only used in Noctropolis
+	bool _continuenceFlag; // Only set in Noctropolis (always false otherwise). See also room->_conFlag which is used in earlier games.
 
 public:
 	Scripts(AccessEngine *vm);
 
 	virtual ~Scripts();
 
-	void setOpcodes();
-	void setOpcodes_v2();
-
 	void setScript(Resource *data, bool restartFlag = false);
 
 	void freeScriptData();
 
-	void searchForSequence();
+	virtual void searchForSequence();
 
 	int executeScript();
 
-	void findNull();
 	void doCmdPrint_v1(const Common::String &msg);
+
 
 	/**
 	 * Print a given message to the screen in a bubble box
 	 */
-	void printString(const Common::String &msg);
+	void printString(const Common::String &msg, Common::Point pt = Common::Point(-1, -1));
 
 	// Script commands that need to be public
 	void cmdFreeSound();
 	void cmdRetPos();
 	void converse1(int val);
+
+protected:
+	virtual void setOpcodes();
+
+	void findNull();
 };
 
 } // End of namespace Access

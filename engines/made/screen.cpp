@@ -67,13 +67,14 @@ Screen::Screen(MadeEngine *vm) : _vm(vm) {
 	_workScreenDrawCtx.destSurface = _workScreen;
 	_clipArea.destSurface = _workScreen;
 
-	// Screen mask is only needed in v2 games
-	if (_vm->getGameID() != GID_RTZ) {
+	// Screen mask is only needed in v1 / v2 games
+	if (_vm->getGameID() == GID_MANHOLE || _vm->getGameID() == GID_MANHOLE_NE || _vm->getGameID() == GID_LGOP2 || _vm->getGameID() == GID_RODNEY) {
 		_screenMask = new Graphics::Surface();
 		_screenMask->create(320, 200, Graphics::PixelFormat::createFormatCLUT8());
 		_maskDrawCtx.clipRect = Common::Rect(320, 200);
 		_maskDrawCtx.destSurface = _screenMask;
-	}
+	} else
+		_screenMask = nullptr;
 
 	for (int i = 0; i <= 3; i++)
 		_excludeClipAreaEnabled[i] = false;
@@ -123,15 +124,14 @@ Screen::~Screen() {
 
 	delete _backgroundScreen;
 	delete _workScreen;
-	if (_vm->getGameID() != GID_RTZ)
-		delete _screenMask;
+	delete _screenMask;
 	delete _fx;
 }
 
 void Screen::clearScreen() {
 	_backgroundScreen->fillRect(Common::Rect(0, 0, 320, 200), 0);
 	_workScreen->fillRect(Common::Rect(0, 0, 320, 200), 0);
-	if (_vm->getGameID() != GID_RTZ)
+	if (_screenMask)
 		_screenMask->fillRect(Common::Rect(0, 0, 320, 200), 0);
 	_mask = 0;
 	_needPalette = true;
@@ -202,7 +202,8 @@ void Screen::drawSurface(Graphics::Surface *sourceSurface, int x, int y, int16 f
 
 	source = (byte *)sourceSurface->getBasePtr(0, startY);
 	dest = (byte *)clipInfo.destSurface->getBasePtr(x, y);
-	if (_vm->getGameID() != GID_RTZ)
+	// only set up maskp if game uses masking and mask requested in f.call
+	if (mask && _screenMask)
 		maskp = (byte *)_maskDrawCtx.destSurface->getBasePtr(x, y);
 
 	int32 sourcePitch, linePtrAdd, sourceAdd;
@@ -226,16 +227,14 @@ void Screen::drawSurface(Graphics::Surface *sourceSurface, int x, int y, int16 f
 	for (int16 yc = 0; yc < clipHeight; yc++) {
 		linePtr = source + sourceAdd;
 		for (int16 xc = 0; xc < clipWidth; xc++) {
-			if (*linePtr && (_vm->getGameID() == GID_RTZ || (mask == 0 || (maskp && maskp[xc] == 0)))) {
-				if (*linePtr)
-					dest[xc] = *linePtr;
-			}
+			if (*linePtr && (! maskp || maskp[xc] == 0))
+				dest[xc] = *linePtr;
 			linePtr += linePtrAdd;
 		}
 
 		source += sourcePitch;
 		dest += clipInfo.destSurface->pitch;
-		if (_vm->getGameID() != GID_RTZ)
+		if (maskp)
 			maskp += _maskDrawCtx.destSurface->pitch;
 	}
 
@@ -907,7 +906,7 @@ void Screen::printTextEx(const char *text, int16 x, int16 y, int16 fontNum, int1
 	setFont(oldFontNum);
 	_fontDrawCtx = oldFontDrawCtx;
 
-	if (_vm->getGameID() != GID_RTZ && _vm->getGameID() != GID_LGOP2) {
+	if (_vm->getGameID() == GID_MANHOLE || _vm->getGameID() == GID_MANHOLE_NE || _vm->getGameID() == GID_RODNEY) {
 		_vm->sayText(text);
 	}
 }
@@ -980,7 +979,11 @@ void Screen::clearSpriteList() {
 }
 
 void Screen::setMouseCursor(const Graphics::Cursor *cursor) {
-	CursorMan.replaceCursor(cursor, true);
+	// The original Windows version of Rodney's Funscreen upscales the
+	// main screen to the native resolution, but leaves the cursor
+	// unscaled. For simplicity, we hardcode the cursor scale to
+	// 0.5x, which matches the original when running in 640x400.
+	CursorMan.replaceCursor(cursor, FRAC_HALF, FRAC_HALF);
 }
 
 void Screen::setDefaultMouseCursor() {

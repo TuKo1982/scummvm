@@ -23,7 +23,9 @@
 #include "access/access.h"
 #include "access/resources.h"
 #include "access/scripts.h"
+#include "access/asurface.h"
 #include "access/martian/martian_resources.h"
+#include "access/noctropolis/noctropolis_game.h"
 
 namespace Access {
 
@@ -33,6 +35,8 @@ Scripts::Scripts(AccessEngine *vm) : Manager(vm) {
 	_data = nullptr;
 	_sequence = 0;
 	_endFlag = false;
+	_continuenceType = 0;
+	_continuenceFlag = false;
 	_returnCode = 0;
 	_scriptCommand = 0;
 	_choice = 0;
@@ -47,93 +51,87 @@ Scripts::~Scripts() {
 }
 
 void Scripts::setOpcodes() {
-	COMMAND_LIST[0] = &Scripts::cmdObject;
-	COMMAND_LIST[1] = &Scripts::cmdEndObject;
-	COMMAND_LIST[2] = &Scripts::cmdJumpLook;
-	COMMAND_LIST[3] = &Scripts::cmdJumpOpen;
-	COMMAND_LIST[4] = &Scripts::cmdJumpGet;
-	COMMAND_LIST[5] = &Scripts::cmdJumpMove;
-	COMMAND_LIST[6] = &Scripts::cmdJumpUse;
-	COMMAND_LIST[7] = &Scripts::cmdJumpTalk;
-	COMMAND_LIST[8] = &Scripts::cmdNull;
-	COMMAND_LIST[9] = &Scripts::cmdPrint_v1;
-	COMMAND_LIST[10] = &Scripts::cmdRetPos;
-	COMMAND_LIST[11] = &Scripts::cmdAnim;
-	COMMAND_LIST[12] = &Scripts::cmdSetFlag;
-	COMMAND_LIST[13] = &Scripts::cmdCheckFlag;
-	COMMAND_LIST[14] = &Scripts::cmdGoto;
-	COMMAND_LIST[15] = &Scripts::cmdAddScore;
-	COMMAND_LIST[16] = &Scripts::cmdSetInventory;
-	COMMAND_LIST[17] = &Scripts::cmdCheckInventory;
-	COMMAND_LIST[18] = &Scripts::cmdSetTex;
-	COMMAND_LIST[19] = &Scripts::cmdNewRoom;
-	COMMAND_LIST[20] = &Scripts::cmdConverse;
-	COMMAND_LIST[21] = &Scripts::cmdCheckFrame;
-	COMMAND_LIST[22] = &Scripts::cmdCheckAnim;
-	COMMAND_LIST[23] = &Scripts::cmdSnd;
-	COMMAND_LIST[24] = &Scripts::cmdRetNeg;
-	COMMAND_LIST[25] = &Scripts::cmdRetPos;
-	COMMAND_LIST[26] = &Scripts::cmdCheckLoc;
-	COMMAND_LIST[27] = &Scripts::cmdSetAnim;
-	COMMAND_LIST[28] = &Scripts::cmdDispInv_v1;
-	COMMAND_LIST[29] = &Scripts::cmdSetAbout;
-	COMMAND_LIST[30] = &Scripts::cmdSetTimer;
-	COMMAND_LIST[31] = &Scripts::cmdCheckTimer;
-	COMMAND_LIST[32] = &Scripts::cmdSetTravel;
-	COMMAND_LIST[33] = &Scripts::cmdJumpGoto;
-	COMMAND_LIST[34] = &Scripts::cmdSetVideo;
-	COMMAND_LIST[35] = &Scripts::cmdPlayVideo;
-	COMMAND_LIST[36] = &Scripts::cmdPlotImage;
-	COMMAND_LIST[37] = &Scripts::cmdSetDisplay;
-	COMMAND_LIST[38] = &Scripts::cmdSetBuffer;
-	COMMAND_LIST[39] = &Scripts::cmdSetScroll;
-	COMMAND_LIST[40] = &Scripts::cmdSaveRect;
-	COMMAND_LIST[41] = &Scripts::cmdVideoEnded;
-	COMMAND_LIST[42] = &Scripts::cmdSetBufVid;
-	COMMAND_LIST[43] = &Scripts::cmdPlayBufVid;
-	COMMAND_LIST[44] = &Scripts::cmdRemoveLast;
-	COMMAND_LIST[45] = &Scripts::cmdDoTravel;
-	COMMAND_LIST[46] = &Scripts::cmdCheckAbout;
-	COMMAND_LIST[47] = &Scripts::cmdSpecial;
-	COMMAND_LIST[48] = &Scripts::cmdSetCycle;
-	COMMAND_LIST[49] = &Scripts::cmdCycle;
-	COMMAND_LIST[50] = &Scripts::cmdCharSpeak;
-	COMMAND_LIST[51] = &Scripts::cmdTexSpeak;
-	COMMAND_LIST[52] = &Scripts::cmdTexChoice;
-	COMMAND_LIST[53] = &Scripts::cmdWait;
-	COMMAND_LIST[54] = &Scripts::cmdSetConPos;
-	COMMAND_LIST[55] = &Scripts::cmdCheckVFrame;
-	COMMAND_LIST[56] = &Scripts::cmdJumpChoice;
-	COMMAND_LIST[57] = &Scripts::cmdReturnChoice;
-	COMMAND_LIST[58] = &Scripts::cmdClearBlock;
-	COMMAND_LIST[59] = &Scripts::cmdLoadSound;
-	COMMAND_LIST[60] = &Scripts::cmdFreeSound;
-	COMMAND_LIST[61] = &Scripts::cmdSetVideoSound;
-	COMMAND_LIST[62] = &Scripts::cmdPlayVideoSound;
-	COMMAND_LIST[63] = &Scripts::cmdPrintWatch;
-	COMMAND_LIST[64] = &Scripts::cmdDispAbout;
-	COMMAND_LIST[65] = &Scripts::cmdPushLocation_v1;
-	COMMAND_LIST[66] = &Scripts::cmdCheckTravel;
-	COMMAND_LIST[67] = &Scripts::cmdBlock;
-	COMMAND_LIST[68] = &Scripts::cmdPlayerOff;
-	COMMAND_LIST[69] = &Scripts::cmdPlayerOn;
-	COMMAND_LIST[70] = &Scripts::cmdDead;
-	COMMAND_LIST[71] = &Scripts::cmdFadeOut;
-	COMMAND_LIST[72] = &Scripts::cmdEndVideo;
-	COMMAND_LIST[73] = &Scripts::cmdHelp_v1;
+	#define Opcode(func) Common::SharedPtr<Common::Functor0<void>>( \
+		new Common::Functor0Mem<void, Scripts>(this, &Scripts::func))
+
+	_opcodes.resize(74);
+	// This is the default list used in MM.
+	_opcodes[0] = Opcode(cmdObject);
+	_opcodes[1] = Opcode(cmdEndObject);
+	_opcodes[2] = Opcode(cmdJumpLook);
+	_opcodes[3] = Opcode(cmdJumpOpen);
+	_opcodes[4] = Opcode(cmdJumpGet);
+	_opcodes[5] = Opcode(cmdJumpMove);
+	_opcodes[6] = Opcode(cmdJumpUse);
+	_opcodes[7] = Opcode(cmdJumpTalk);
+	_opcodes[8] = Opcode(cmdNull);
+	_opcodes[9] = Opcode(cmdPrint_v1);
+	_opcodes[10] = Opcode(cmdRetPos);
+	_opcodes[11] = Opcode(cmdAnim);
+	_opcodes[12] = Opcode(cmdSetFlag);
+	_opcodes[13] = Opcode(cmdCheckFlag);
+	_opcodes[14] = Opcode(cmdGoto);
+	_opcodes[15] = Opcode(cmdAddScore);
+	_opcodes[16] = Opcode(cmdSetInventory);
+	_opcodes[17] = Opcode(cmdCheckInventory);
+	_opcodes[18] = Opcode(cmdSetPlayerCoords);
+	_opcodes[19] = Opcode(cmdNewRoom);
+	_opcodes[20] = Opcode(cmdConverse);
+	_opcodes[21] = Opcode(cmdCheckFrame);
+	_opcodes[22] = Opcode(cmdCheckAnim);
+	_opcodes[23] = Opcode(cmdSnd);
+	_opcodes[24] = Opcode(cmdRetNeg);
+	_opcodes[25] = Opcode(cmdRetPos);
+	_opcodes[26] = Opcode(cmdCheckLoc);
+	_opcodes[27] = Opcode(cmdSetAnim);
+	_opcodes[28] = Opcode(cmdDispInv_v1);
+	_opcodes[29] = Opcode(cmdSetAbout);
+	_opcodes[30] = Opcode(cmdSetTimer);
+	_opcodes[31] = Opcode(cmdCheckTimer);
+	_opcodes[32] = Opcode(cmdSetTravel);
+	_opcodes[33] = Opcode(cmdJumpGoto);
+	_opcodes[34] = Opcode(cmdSetVideo_v1);
+	_opcodes[35] = Opcode(cmdPlayVideo);
+	_opcodes[36] = Opcode(cmdPlotImage);
+	_opcodes[37] = Opcode(cmdSetDisplay);
+	_opcodes[38] = Opcode(cmdSetBuffer);
+	_opcodes[39] = Opcode(cmdSetScroll);
+	_opcodes[40] = Opcode(cmdSaveRect);
+	_opcodes[41] = Opcode(cmdVideoEnded); // aka CheckVid
+	_opcodes[42] = Opcode(cmdSetBufVid);
+	_opcodes[43] = Opcode(cmdPlayBufVid);
+	_opcodes[44] = Opcode(cmdRemoveLast);
+	_opcodes[45] = Opcode(cmdDoTravel);
+	_opcodes[46] = Opcode(cmdCheckAbout);
+	_opcodes[47] = Opcode(cmdSpecial);
+	_opcodes[48] = Opcode(cmdSetCycle);
+	_opcodes[49] = Opcode(cmdCycle);
+	_opcodes[50] = Opcode(cmdCharSpeak);
+	_opcodes[51] = Opcode(cmdTexSpeak);
+	_opcodes[52] = Opcode(cmdTexChoice);
+	_opcodes[53] = Opcode(cmdWait);
+	_opcodes[54] = Opcode(cmdSetConPos);
+	_opcodes[55] = Opcode(cmdCheckVFrame);
+	_opcodes[56] = Opcode(cmdJumpChoice);
+	_opcodes[57] = Opcode(cmdReturnChoice);
+	_opcodes[58] = Opcode(cmdClearBlock);
+	_opcodes[59] = Opcode(cmdLoadSound);
+	_opcodes[60] = Opcode(cmdFreeSound);
+	_opcodes[61] = Opcode(cmdSetVideoSound);
+	_opcodes[62] = Opcode(cmdPlayVideoSound);
+	_opcodes[63] = Opcode(cmdPrintWatch);
+	_opcodes[64] = Opcode(cmdDispAbout);
+	_opcodes[65] = Opcode(cmdPushLocation_v1);
+	_opcodes[66] = Opcode(cmdCheckTravel);
+	_opcodes[67] = Opcode(cmdBlock);
+	_opcodes[68] = Opcode(cmdPlayerOff);
+	_opcodes[69] = Opcode(cmdPlayerOn);
+	_opcodes[70] = Opcode(cmdDead);
+	_opcodes[71] = Opcode(cmdFadeOut);
+	_opcodes[72] = Opcode(cmdEndVideo);
+	_opcodes[73] = Opcode(cmdHelp_v1);
 }
 
-void Scripts::setOpcodes_v2() {
-	COMMAND_LIST[3] = &Scripts::cmdJumpHelp;
-	COMMAND_LIST[9] = &Scripts::cmdPrint_v2;
-	COMMAND_LIST[15] = &Scripts::cmdSetInventory;
-	COMMAND_LIST[28] = &Scripts::cmdDispInv_v2;
-	COMMAND_LIST[29] = &Scripts::cmdSetTimer;
-	COMMAND_LIST[32] = &Scripts::cmdJumpGoto;
-	COMMAND_LIST[40] = &Scripts::cmdVideoEnded;
-	COMMAND_LIST[45] = COMMAND_LIST[46] = &Scripts::cmdSpecial;
-	COMMAND_LIST[63] = COMMAND_LIST[64] = COMMAND_LIST[65] = COMMAND_LIST[66] = COMMAND_LIST[67] = &Scripts::cmdPushLocation;
-}
 
 void Scripts::setScript(Resource *res, bool restartFlag) {
 	debugC(1, kDebugScripts, "setScript(res=%p (%s), restartFlag=%d)", (void *)res, res->getFileName(), restartFlag);
@@ -154,16 +152,19 @@ void Scripts::searchForSequence() {
 	_data->seek(0);
 	int sequenceId;
 	do {
-		while (_data->readByte() != SCRIPT_START_BYTE) {}
+		while (_data->readByte() != SCRIPT_START_BYTE && !_data->eos()) {}
 		sequenceId = _data->readUint16LE();
 	} while (sequenceId != _sequence);
 }
 
 void Scripts::charLoop() {
 	bool endFlag = _endFlag;
-	int64 pos = _data->pos();
+	_continuenceFlag = false;
 
-	_sequence = 2000;
+	// Data should never be null here, but might be after running script.
+	int64 pos = _data->pos(); // -V595
+
+	_sequence = ROOM_SCRIPT;
 	searchForSequence();
 	_vm->_images.clear();
 	_vm->_buffer2.copyBlock(&_vm->_buffer1, Common::Rect(0, 0, _vm->_buffer2.w, _vm->_buffer2.h));
@@ -182,15 +183,12 @@ void Scripts::charLoop() {
 }
 
 void Scripts::clearWatch() {
-	_vm->_events->hideCursor();
 	_vm->_screen->_orgX1 = 128;
 	_vm->_screen->_orgY1 = 57;
 	_vm->_screen->_orgX2 = 228;
 	_vm->_screen->_orgY2 = 106 + 1;
 	_vm->_screen->_lColor = 0;
 	_vm->_screen->drawRect();
-
-	_vm->_events->showCursor();
 }
 
 void Scripts::printWatch() {
@@ -236,7 +234,8 @@ int Scripts::executeScript() {
 	_endFlag = false;
 	_returnCode = 0;
 
-	debugC(1, kDebugScripts, "** Start script execution (at %d/%d bytes) **", (int)_data->pos(), (int)_data->size());
+	// Data should never be null here but may be after running script
+	debugC(1, kDebugScripts, "** Start script execution (at %d/%d bytes) **", (int)_data->pos(), (int)_data->size()); // -V595
 	do {
 		// Get next command, skipping over script start start if it's being pointed to
 		while ((_scriptCommand = _data->readByte()) == SCRIPT_START_BYTE)
@@ -248,7 +247,8 @@ int Scripts::executeScript() {
 		debugCN(1, kDebugScripts, "%04X %02X ", (int)_data->pos(), _scriptCommand - 0x80);
 
 		executeCommand(_scriptCommand - 0x80);
-	} while (!_endFlag && !_vm->shouldQuitOrRestart());
+		// FIXME: _continuenceFlag not being used correctly in callers yet..
+	} while (!_endFlag /*&& !_continuenceFlag */&& !_vm->shouldQuitOrRestart());
 
 	if (_data)
 		debugC(1, kDebugScripts, "** End script execution (return %d, at %d/%d bytes) **", _returnCode, (int)_data->pos(), (int)_data->size());
@@ -259,26 +259,25 @@ int Scripts::executeScript() {
 }
 
 void Scripts::executeCommand(int commandIndex) {
-	(this->*COMMAND_LIST[commandIndex])();
+	(*_opcodes[commandIndex])();
 }
 
 void Scripts::cmdObject() {
-	debugC(1, kDebugScripts, "cmdObject()");
 	_vm->_bubbleBox->load(_data);
+	debugC(1, kDebugScripts, "cmdObject(%s)", _vm->_bubbleBox->_bubbleTitle.c_str());
 }
 
 void Scripts::cmdEndObject() {
-	const char *msg;
-	if (_vm->getLanguage() == Common::ES_ESP)
-		msg = ESP_GENERAL_MESSAGES[_vm->_room->_selectCommand];
-	else
-		msg = GENERAL_MESSAGES[_vm->_room->_selectCommand];
+	const char *msg = _vm->_res->getGeneralMessage(_vm->_room->_selectCommand);
 	debugC(1, kDebugScripts, "cmdEndObject(msg=\"%s\")", msg);
-	if (_vm->getGameID() == kGameMartianMemorandum)
+	if (_vm->gameIs(kGameMartianMemorandum)) {
 		doCmdPrint_v1(msg);
-	else
+		cmdRetPos();
+	} else {
 		printString(msg);
+	}
 }
+
 
 void Scripts::cmdJumpLook() {
 	debugCN(1, kDebugScripts, "cmdJumpLook(selectCommand=%d)", _vm->_room->_selectCommand);
@@ -368,6 +367,8 @@ void Scripts::cmdPrint_v2() {
 	Common::String msg = _data->readString();
 	debugC(1, kDebugScripts, "cmdPrint_v2(msg=\"%s\")", msg.c_str());
 	printString(msg);
+	//if (_vm->gameIs(kGameNoctropolis)) ??
+	//	_continuenceFlag = true;
 }
 
 void Scripts::doCmdPrint_v1(const Common::String &msg) {
@@ -375,9 +376,7 @@ void Scripts::doCmdPrint_v1(const Common::String &msg) {
 	_vm->_screen->_printStart = Common::Point(20, 32);
 	_vm->_bubbleBox->placeBubble(msg);
 	_vm->_events->waitKeyActionMouse();
-	_vm->_events->hideCursor();
 	_vm->_screen->restoreBlock();
-	_vm->_events->showCursor();
 	findNull();
 }
 
@@ -387,12 +386,26 @@ void Scripts::cmdPrint_v1() {
 	doCmdPrint_v1(msg);
 }
 
-void Scripts::printString(const Common::String &msg) {
-	if (_vm->getGameID() != kGameMartianMemorandum) {
-		_vm->_screen->_printOrg = Common::Point(20, 42);
-		_vm->_screen->_printStart = Common::Point(20, 42);
+void Scripts::printString(const Common::String &msg, Common::Point pt) {
+	if (_vm->gameIs(kGameNoctropolis)) {
+		if (pt.x == -1)
+			pt = Common::Point(320, 200);
+		_vm->_screen->_printOrg = _vm->_screen->_printStart = pt;
 		_vm->_timers[PRINT_TIMER]._timer = 50;
 		_vm->_timers[PRINT_TIMER]._initTm = 50;
+		// Don't enable the timer in Noctropolis, just wait for click?
+		// ++_vm->_timers[PRINT_TIMER]._flag;
+
+		_vm->_bubbleBox->_type = (BoxType)(kTextBoxNoctCaption | kTextBoxNoctCenter);
+		if (_vm->_player->_roomNumber <= 4)
+		  _vm->_bubbleBox->_type = (BoxType)(_vm->_bubbleBox->_type | kTextBoxNoctPlain);
+
+	} else if (_vm->getGameID() != kGameMartianMemorandum) {
+		if (pt.x == -1)
+			pt = Common::Point(20, 42);
+		_vm->_screen->_printOrg = _vm->_screen->_printStart = pt;
+		_vm->_timers[PRINT_TIMER]._timer = 1;
+		_vm->_timers[PRINT_TIMER]._initTm = 1;
 		++_vm->_timers[PRINT_TIMER]._flag;
 	}
 
@@ -468,6 +481,10 @@ void Scripts::cmdSetInventory() {
 	_vm->_inventory->_startInvItem = 0;
 	_vm->_inventory->_startInvBox = 0;
 	_vm->_inventory->_invChangeFlag = true;
+
+	if (itemVal == 1 && _vm->gameIs(kGameNoctropolis)) {
+		((Noctropolis::NoctropolisEngine *)_vm)->playInventoryStinger();
+	}
 }
 
 void Scripts::cmdCheckInventory() {
@@ -483,7 +500,7 @@ void Scripts::cmdCheckInventory() {
 	}
 }
 
-void Scripts::cmdSetTex() {
+void Scripts::cmdSetPlayerCoords() {
 	const int xStart = _data->readSint16LE();
 	const int yStart = _data->readSint16LE();
 	debugC(1, kDebugScripts, "cmdSetTex(xStart=%d, yStart=%d)", xStart, yStart);
@@ -525,6 +542,10 @@ void Scripts::cmdNewRoom() {
 
 	_vm->_room->_function = FN_CLEAR1;
 	_vm->freeChar();
+	if (_vm->gameIs(kGameNoctropolis)) {
+		_vm->_room->_selectCommand = 0;
+		_vm->_events->setCursor(CURSOR_ARROW);
+	}
 	_vm->_converseMode = 0;
 	cmdRetPos();
 }
@@ -594,6 +615,11 @@ void Scripts::cmdRetNeg() {
 	_returnCode = -1;
 }
 
+void Scripts::cmdBD() {
+	debugC(1, kDebugScripts, "cmdBD()");
+	_endFlag = true;
+}
+
 void Scripts::cmdCheckLoc() {
 	int minX = _data->readUint16LE();
 	int minY = _data->readUint16LE();
@@ -601,8 +627,11 @@ void Scripts::cmdCheckLoc() {
 	int maxY = _data->readUint16LE();
 	debugCN(1, kDebugScripts, "cmdCheckLoc(minX=%d, minY=%d, maxX=%d, maxY=%d)", minX, minY, maxX, maxY);
 
-	int curX = _vm->_player->_rawPlayer.x + _vm->_player->_playerOffset.x;
+	int curX = _vm->_player->_rawPlayer.x;
 	int curY = _vm->_player->_rawPlayer.y;
+
+	if (_vm->getGameID() != kGameNoctropolis)
+		curX += _vm->_player->_playerOffset.x;
 
 	if ((curX >= minX) && (curX <= maxX) && (curY >= minY) && (curY <= maxY)) {
 		debugC(1, kDebugScripts, " -> True");
@@ -625,12 +654,9 @@ void Scripts::cmdSetAnim() {
 void Scripts::cmdDispInv_v1() {
 	debugC(1, kDebugScripts, "cmdDispInv_v1()");
 	_vm->_inventory->displayInv();
-}
 
-void Scripts::cmdDispInv_v2() {
-	debugC(1, kDebugScripts, "cmdDispInv_v2()");
-	_vm->_inventory->newDisplayInv();
-	_vm->_events->forceSetCursor(CURSOR_ARROW);
+	if (_vm->gameIs(kGameNoctropolis))
+		_continuenceFlag = true;
 }
 
 void Scripts::cmdSetAbout() {
@@ -641,8 +667,12 @@ void Scripts::cmdSetAbout() {
 		error("Invalid index %d in cmdSetAbout", idx);
 
 	debugC(1, kDebugScripts, "cmdSetAbout(idx=%d, val=%d)", idx, val);
+	bool isChange = _vm->_ask[idx] != val;
 	_vm->_ask[idx] = val;
-	_vm->_startAboutBox = _vm->_startAboutItem = 0;
+
+	// Reset top of list, only if it's a change in Noctropolis.
+	if (_vm->getGameID() != kGameNoctropolis || isChange)
+		_vm->_startAboutBox = _vm->_startAboutItem = 0;
 }
 
 void Scripts::cmdSetTimer() {
@@ -671,7 +701,7 @@ void Scripts::cmdCheckTimer() {
 	if (_endFlag)
 		return;
 
-	if (_vm->getGameID() == kGameAmazon && idx == 9 && _vm->_events->isKeyActionPending()) {
+	if (_vm->gameIs(kGameAmazon) && idx == 9 && _vm->_events->isKeyActionPending()) {
 		_vm->_events->zeroKeysActions();
 		_vm->_timers[9]._timer = 0;
 		_vm->_timers[9]._flag = 0;
@@ -680,7 +710,7 @@ void Scripts::cmdCheckTimer() {
 	byte val = (byte)_data->readUint16LE();
 
 	if (val != 0 && val != 1)
-        warning("Invalid check value %d in cmdCheckTimer - expect only 1 or 0??", val);
+		warning("Invalid check value %d in cmdCheckTimer - expect only 1 or 0??", val);
 
 	if (_vm->_timers[idx]._flag == val) {
 		debugC(1, kDebugScripts, " -> True");
@@ -710,19 +740,21 @@ void Scripts::cmdJumpGoto() {
 	}
 }
 
-void Scripts::cmdSetVideo() {
+void Scripts::cmdSetVideo_v1() {
 	Common::Point pt;
 	pt.x = _data->readSint16LE();
 	pt.y = _data->readSint16LE();
 	int cellIndex = _data->readUint16LE();
 	int rate = _data->readUint16LE();
-	debugC(1, kDebugScripts, "cmdSetVideo(x=%d, y=%d, cellIndex=%d, rate=%d)", pt.x, pt.y, cellIndex, rate);
+	debugC(1, kDebugScripts, "cmdSetVideo_v1(x=%d, y=%d, cellIndex=%d, rate=%d)", pt.x, pt.y, cellIndex, rate);
 	_vm->_video->setVideo(_vm->_screen, pt, _vm->_extraCells[cellIndex]._vid, rate);
 }
 
 void Scripts::cmdPlayVideo() {
 	debugC(1, kDebugScripts, "cmdPlayVideo()");
 	_vm->_video->playVideo();
+	if (_vm->gameIs(kGameNoctropolis))
+		_continuenceFlag = true;
 }
 
 void Scripts::cmdPlotImage() {
@@ -764,7 +796,8 @@ void Scripts::cmdSaveRect() {
 	int y = _vm->_screen->_lastBoundsY;
 	int w = _vm->_screen->_lastBoundsW;
 	int h = _vm->_screen->_lastBoundsH;
-	assert(x >= 0 && y >= 0 && x < 320 && y < 200 && w > 0 && h > 0 && w <= 320 && h <= 200);
+	assert(x >= 0 && y >= 0 && x < _vm->_screen->w && y < _vm->_screen->h
+			&& w > 0 && h > 0 && w <= _vm->_screen->w && h <= _vm->_screen->h);
 	_vm->_newRects.push_back(Common::Rect(x, y, x + w, y + h));
 }
 
@@ -798,7 +831,7 @@ void Scripts::cmdSetBufVid() {
 	debugC(1, kDebugScripts, "cmdSetBufVid(vidX=%d, vidY=%d, idx=%d, rate=%d)", vidX, vidY, idx, rate);
 	_vm->_vidX = vidX;
 	_vm->_vidY = vidY;
-	_vm->_video->setVideo(&_vm->_vidBuf, Common::Point(0, 0), FileIdent(_vm->_extraCells[idx]._vid._fileNum, _vm->_extraCells[idx]._vid._subfile), rate);
+	_vm->_video->setVideo(&_vm->_vidBuf, Common::Point(0, 0), FileIdent(_vm->_extraCells[idx]._vid._fileNum, _vm->_extraCells[idx]._vid._subFile), rate);
 }
 
 void Scripts::cmdPlayBufVid() {
@@ -857,29 +890,31 @@ void Scripts::cmdDoTravel() {
 
 void Scripts::cmdHelp_v1() {
 	debugC(1, kDebugScripts, "cmdHelp_v1()");
+	
+	BubbleBox &helpBox = *_vm->_helpBox;
 	int idx = 0;
 	for (int i = 0; i < 40; i++) {
 		byte c = _data->readByte();
 		if (c != 0xFF) {
 			Common::String tmpStr = c + _data->readString();
 			if (Martian::HELP[i]) {
-				_vm->_helpBox->_tempList[idx] = tmpStr;
-				_vm->_helpBox->_tempListIdx[idx] = i;
+				helpBox._tempList[idx] = tmpStr;
+				helpBox._tempListIdx[idx] = i;
 				++idx;
 			}
 		} else
 			break;
 	}
-	_vm->_helpBox->_tempList[idx] = "";
+	helpBox._tempList[idx] = "";
 
 	int btnSelected = 0;
-	int boxX = _vm->_helpBox->doBox_v1(0, 0, btnSelected);
+	int boxX = helpBox.doBox_v1(0, 0, btnSelected);
 
 	if (boxX == -1)
 		btnSelected = 2;
 
 	if (btnSelected != 2)
-		_vm->_useItem = _vm->_helpBox->_tempListIdx[boxX];
+		_vm->_useItem = helpBox._tempListIdx[boxX];
 	else
 		_vm->_useItem = -1;
 }
@@ -907,22 +942,24 @@ void Scripts::cmdSpecial() {
 	int p2 = _data->readUint16LE();
 	debugC(1, kDebugScripts, "cmdSpecial(specialFunction=%d, p1=%d, p2=%d)", _specialFunction, p1, p2);
 
-	if (_specialFunction == 1 || _vm->getGameID() == kGameMartianMemorandum) {
-		if (_vm->getGameID() == kGameAmazon && _vm->_establishTable[p2])
+	AccessGameType game = _vm->getGameID();
+
+	if ((game == kGameAmazon && _specialFunction == 1) || game == kGameMartianMemorandum) {
+		if (_vm->gameIs(kGameAmazon) && _vm->_establishTable[p2])
 			return;
 
 		_vm->_screen->savePalette();
 	}
 
-	executeSpecial(_specialFunction, p1, p2);
+	_continuenceFlag = executeSpecial(_specialFunction, p1, p2);
 
-	if (_specialFunction == 1 || _vm->getGameID() == kGameMartianMemorandum) {
+	if ((game == kGameAmazon && _specialFunction == 1) || game == kGameMartianMemorandum) {
 		_vm->_screen->restorePalette();
 		_vm->_room->_function = FN_RELOAD;
 
 		// WORKAROUND: This fixes scene establishment being re-shown
 		// when restoring savegames in rooms which have one
-		if (_vm->getGameID() == kGameAmazon && !_vm->isCD())
+		if (_vm->gameIs(kGameAmazon) && !_vm->isCD())
 			_vm->_establishTable[p2] = true;
 	}
 }
@@ -954,7 +991,7 @@ void Scripts::cmdCharSpeak() {
 void Scripts::cmdTexSpeak() {
 	_vm->_screen->_printOrg = _texsOrg;
 	_vm->_screen->_printStart = _texsOrg;
-	_vm->_screen->_maxChars = (_vm->getGameID() == kGameMartianMemorandum) ? 23 : 20;
+	_vm->_screen->_maxChars = (_vm->gameIs(kGameMartianMemorandum)) ? 23 : 20;
 
 	Common::String str = _data->readString();
 	debugC(1, kDebugScripts, "cmdTexSpeak(str=\"%s\")", str.c_str());
@@ -973,7 +1010,7 @@ void Scripts::cmdTexChoice() {
 	_vm->_fonts._charSet._hi = 8;
 	_vm->_fonts._charFor._hi = 255;
 
-	if (_vm->getGameID() == kGameMartianMemorandum) {
+	if (_vm->gameIs(kGameMartianMemorandum)) {
 		_vm->_fonts._charFor._lo = 247;
 		_vm->_screen->_maxChars = 23;
 	} else {
@@ -992,7 +1029,7 @@ void Scripts::cmdTexChoice() {
 	_vm->_bubbleBox->calcBubble(tmpStr);
 	_vm->_bubbleBox->printBubble(tmpStr);
 
-	const int responseYOff = (_vm->getGameID() == kGameMartianMemorandum) ? 20 : 11;
+	const int responseYOff = (_vm->gameIs(kGameMartianMemorandum)) ? 20 : 11;
 
 	Common::Array<Common::Rect> responseCoords;
 	responseCoords.push_back(_vm->_bubbleBox->_bounds);
@@ -1035,7 +1072,7 @@ void Scripts::cmdTexChoice() {
 
 		_vm->_bubbleBox->_bubbleDisplStr = _vm->_bubbleBox->_bubbleTitle;
 		if (_vm->_events->_leftButton) {
-			if (_vm->_events->_mouseRow >= ((_vm->getGameID() == kGameMartianMemorandum) ? 23 : 22)) {
+			if (_vm->_events->_mouseRow >= ((_vm->gameIs(kGameMartianMemorandum)) ? 23 : 22)) {
 				_vm->_events->debounceLeft();
 				int x = _vm->_events->_mousePos.x;
 				choice = _vm->_res->inButtonXRange(x);
@@ -1061,13 +1098,17 @@ void Scripts::cmdWait() {
 	while (!_vm->shouldQuit() && !_vm->_events->isKeyActionMousePressed() &&
 			_vm->_timers[3]._flag) {
 		_vm->_midi->midiRepeat();
-		charLoop();
+		// Noctropolis does not run room scripts during wait
+		if (_vm->getGameID() != kGameNoctropolis)
+			charLoop();
 
 		_vm->_events->pollEventsAndWait();
 	}
 
 	_vm->_events->debounceLeft();
 	_vm->_events->zeroKeysActions();
+	if (_vm->gameIs(kGameNoctropolis))
+		_continuenceFlag = true;
 }
 
 void Scripts::cmdSetConPos() {
@@ -1118,19 +1159,18 @@ void Scripts::cmdClearBlock() {
 void Scripts::cmdLoadSound() {
 	int idx = _data->readSint16LE();
 	debugC(1, kDebugScripts, "cmdLoadSound(idx=%d)", idx);
-	_vm->_sound->_soundTable.clear();
-	Resource *sound = _vm->_files->loadFile(_vm->_extraCells[idx]._vidSound);
-	_vm->_sound->_soundTable.push_back(SoundEntry(sound, 1));
+	_vm->_sound->freeSounds();
+	_vm->_sound->loadAndAddSound(_vm->_extraCells[idx]._vidSound);
 }
 
 void Scripts::cmdFreeSound() {
 	debugC(1, kDebugScripts, "cmdFreeSound()");
 	SoundManager &sound = *_vm->_sound;
 
-	if (sound._soundTable.size() > 0 && sound._soundTable[0]._res) {
+	if (sound.hasSounds()) {
 		// Keep doing char display loop if playing sound for it
 		do {
-			if (_vm->getGameID() == kGameAmazon && _vm->_flags[236] == 1)
+			if (_vm->gameIs(kGameAmazon) && _vm->_flags[236] == 1)
 				charLoop();
 
 			_vm->_events->pollEvents();
@@ -1147,7 +1187,7 @@ void Scripts::cmdSetVideoSound() {
 	_data->skip(4);
 	cmdLoadSound();
 	_data->seek(startPos);
-	cmdSetVideo();
+	cmdSetVideo_v1();
 
 	_vm->_video->_soundFrame = _data->readUint16LE();
 	_vm->_video->_soundFlag = false;
@@ -1173,7 +1213,8 @@ void Scripts::cmdPrintWatch() {
 
 void Scripts::cmdDispAbout() {
 	debugC(1, kDebugScripts, "cmdDispAbout()");
-	_vm->_aboutBox->getList(Martian::ASK_TBL, _vm->_ask);
+	const char *const *askTbl = Martian::ASK_TBL;
+	_vm->_aboutBox->getList(askTbl, _vm->_ask);
 	int btnSelected = 0;
 	int boxX = _vm->_aboutBox->doBox_v1(_vm->_startAboutItem, _vm->_startAboutBox, btnSelected);
 	_vm->_startAboutItem = _vm->_boxDataStart;
@@ -1184,7 +1225,9 @@ void Scripts::cmdDispAbout() {
 		_vm->_useItem = -1;
 	else
 		_vm->_useItem = _vm->_aboutBox->_tempListIdx[boxX];
+
 }
+
 
 void Scripts::cmdPushLocation_v1() {
 	// MM only
@@ -1193,12 +1236,6 @@ void Scripts::cmdPushLocation_v1() {
 	cmdGoto();
 }
 
-void Scripts::cmdPushLocation() {
-	// TODO: Double-check this code.  It doesn't seem to match function
-	//   sub13BC0 in Amazon?
-	debugC(1, kDebugScripts, "cmdPushLocation()");
-	_choiceStart = _data->pos() - 1;
-}
 
 void Scripts::cmdCheckTravel() {
 	int idx = _data->readSint16LE();
@@ -1220,6 +1257,7 @@ void Scripts::cmdBlock() {
 	int w = _data->readSint16LE();
 	int h = _data->readUint16LE();
 	debugC(1, kDebugScripts, "cmdBlock(x=%d, y=%d, w=%d, h=%d)", x, y, w, h);
+	// FIXME: Shouldn't this use copyBlock to apply window correctly?
 	_vm->_screen->blitFrom(_vm->_buffer2, Common::Rect(x, y, x + w, y + h), Common::Point(x, y));
 }
 

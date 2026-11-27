@@ -27,6 +27,7 @@
 #include "common/fs.h"
 #include "common/macresman.h"
 #include "common/md5.h"
+#include "common/memstream.h"
 #include "common/substream.h"
 #include "common/textconsole.h"
 #include "common/archive.h"
@@ -37,12 +38,12 @@
 
 namespace Common {
 
-MacFinderInfo::MacFinderInfo() : type{0, 0, 0, 0}, creator{0, 0, 0, 0}, flags(0), position(0, 0), windowID(0) {
+MacFinderInfo::MacFinderInfo() : type(0), creator(0), flags(0), position(0, 0), windowID(0) {
 }
 
 MacFinderInfo::MacFinderInfo(const MacFinderInfoData &data) {
-	memcpy(type, data.data + 0, 4);
-	memcpy(creator, data.data + 4, 4);
+	type = READ_BE_UINT32(data.data + 0);
+	creator = READ_BE_UINT32(data.data + 4);
 	flags = READ_BE_UINT16(data.data + 8);
 	position.y = READ_BE_INT16(data.data + 10);
 	position.x = READ_BE_INT16(data.data + 12);
@@ -51,8 +52,8 @@ MacFinderInfo::MacFinderInfo(const MacFinderInfoData &data) {
 
 MacFinderInfoData MacFinderInfo::toData() const {
 	MacFinderInfoData data;
-	memcpy(data.data + 0, type, 4);
-	memcpy(data.data + 4, creator, 4);
+	WRITE_BE_UINT32(data.data + 0, type);
+	WRITE_BE_UINT32(data.data + 4, creator);
 	WRITE_BE_UINT16(data.data + 8, flags);
 	WRITE_BE_INT16(data.data + 10, position.y);
 	WRITE_BE_INT16(data.data + 12, position.x);
@@ -133,6 +134,7 @@ void MacResManager::close() {
 	delete[] _resTypes; _resTypes = nullptr;
 	delete _stream; _stream = nullptr;
 	_resMap.numTypes = 0;
+	_originalFileName.clear();
 }
 
 bool MacResManager::hasResFork() const {
@@ -428,6 +430,61 @@ SeekableReadStream * MacResManager::openFileOrDataFork(const Path &fileName, Arc
 	return nullptr;
 }
 
+void MacResManager::writeMacBinary(SeekableWriteStream *outStream, SeekableReadStream *dataFork, SeekableReadStream *resourceFork, const Common::String &name, const MacFinderInfo &info, TimeDate *created, TimeDate *modified) {
+	if (!outStream)
+		return;
+
+	Common::MemoryWriteStreamDynamic buffer(DisposeAfterUse::YES);
+
+	buffer.writeByte(0);
+	Common::String nameLimit = name.substr(0, 63);
+	buffer.writeByte((byte)nameLimit.size());
+	buffer.writeString(nameLimit);
+	for (int i = 0; i < (63 - (int)nameLimit.size()); i++) {
+		buffer.writeByte(0);
+	}
+	buffer.writeUint32BE(info.type);
+	buffer.writeUint32BE(info.creator);
+	buffer.writeUint16BE(info.flags);
+	buffer.writeUint16BE(info.position.y);
+	buffer.writeUint16BE(info.position.x);
+	buffer.writeUint16BE(0); // folder_id
+	buffer.writeUint16BE(0); // flags2
+	buffer.writeUint32BE(dataFork ? dataFork->size() : 0);
+	buffer.writeUint32BE(resourceFork ? resourceFork->size() : 0);
+	TimeDate now;
+	g_system->getTimeAndDate(now);
+	if (!created) {
+		created = &now;
+	}
+	if (!modified) {
+		modified = &now;
+	}
+	// fixed offset between unix epoch (1970-01-01 00:00) and macintosh HFS epoch (1904-01-01 00:00)
+	buffer.writeUint32BE((uint32)(DateTime::dateTimeToInt64(*created) + 2082844800));
+	buffer.writeUint32BE((uint32)(DateTime::dateTimeToInt64(*modified) + 2082844800));
+
+	while (buffer.pos() < 0x7a)
+		buffer.writeByte(0);
+
+	buffer.writeByte(0x81); // macbinary version
+	buffer.writeByte(0x81); // minimum macbinary version required
+	CRC_BINHEX crc;
+	uint16 checksum = crc.crcFast(buffer.getData(), 0x7c);
+	buffer.writeUint16BE(checksum);
+	buffer.writeUint16BE(0);
+
+	outStream->write(buffer.getData(), 0x80);
+	if (dataFork) {
+		outStream->writeStream(dataFork);
+		while ((outStream->pos() % 0x80) != 0)
+			outStream->writeByte(0);
+	}
+	if (resourceFork) {
+		outStream->writeStream(resourceFork);
+	}
+}
+
 
 bool MacResManager::exists(const Path &fileName) {
 	// Try the file name by itself
@@ -626,9 +683,18 @@ bool MacResManager::loadFromAppleDouble(SeekableReadStream *stream) {
 			_resForkOffset = offset;
 			_mode = kResForkAppleDouble;
 			_resForkSize = length;
-			return load(stream);
+		} else if (id == 3 && length > 0) {
+			// Found the real name!
+			uint32 oldPos = stream->pos();
+			stream->seek(offset);
+			_originalFileName = stream->readString(0, length);
+			debug(1, "MacResManager: Extracted original filename '%s' from AppleDouble", _originalFileName.c_str());
+			stream->seek(oldPos);
 		}
 	}
+
+	if (_mode == kResForkAppleDouble)
+		return load(stream);
 
 	return false;
 }
@@ -641,8 +707,8 @@ bool MacResManager::getFinderInfoFromMacBinary(SeekableReadStream *stream, MacFi
 	MacFinderInfo finfo;
 
 	// Parse fields
-	memcpy(finfo.type, infoHeader + MBI_TYPE, 4);
-	memcpy(finfo.creator, infoHeader + MBI_CREATOR, 4);
+	finfo.type = READ_BE_UINT32(infoHeader + MBI_TYPE);
+	finfo.creator = READ_BE_UINT32(infoHeader + MBI_CREATOR);
 	finfo.flags = (infoHeader[MBI_FLAGSHIGH] << 8) + infoHeader[MBI_FLAGSLOW];
 	finfo.position.x = READ_BE_INT16(infoHeader + MBI_POSX);
 	finfo.position.y = READ_BE_INT16(infoHeader + MBI_POSY);
@@ -789,6 +855,12 @@ bool MacResManager::loadFromMacBinary(SeekableReadStream *stream) {
 		if (_resForkOffset < 0)
 			return false;
 
+		byte nameLen = infoHeader[MBI_NAMELEN];
+		if (nameLen > 0) {
+			_originalFileName = Common::String((const char *)(infoHeader + MBI_NAMELEN + 1), nameLen);
+			debug(1, "MacResManager: Extracted original filename '%s' from MacBinary", _originalFileName.c_str());
+		}
+
 		_mode = kResForkMacBinary;
 		return load(stream);
 	}
@@ -838,7 +910,15 @@ bool MacResManager::load(SeekableReadStream *stream) {
 
 	_stream = stream;
 
-	readMap();
+	if (!readMap()) {
+		delete[] _resTypes; _resTypes = nullptr;
+		delete[] _resLists; _resLists = nullptr;
+		_stream = nullptr;
+		_resMap.reset();
+		_resForkOffset = -1;
+		_mode = kResForkNone;
+		return false;
+	}
 	return true;
 }
 
@@ -997,24 +1077,49 @@ uint32 MacResManager::getResLength(uint32 typeID, uint16 resID) {
 	return len;
 }
 
-void MacResManager::readMap() {
+uint16 MacResManager::getResID(uint32 typeID, const Common::String &fileName) {
+	for (uint32 i = 0; i < _resMap.numTypes; i++) {
+		if (_resTypes[i].id != typeID)
+			continue;
+
+		for (uint32 j = 0; j < _resTypes[i].items; j++) {
+			if (_resLists[i][j].nameOffset != -1 && fileName.equalsIgnoreCase(_resLists[i][j].name)) {
+				return _resLists[i][j].id;
+			}
+		}
+	}
+
+	return 0;
+}
+
+bool MacResManager::readMap() {
+	const uint32 streamSize = _stream->size();
+
+	if (_mapOffset + 28 > streamSize)
+		return false;
+
 	_stream->seek(_mapOffset + 22);
 
 	_resMap.resAttr = _stream->readUint16BE();
 	_resMap.typeOffset = _stream->readUint16BE();
 	_resMap.nameOffset = _stream->readUint16BE();
-	_resMap.numTypes = _stream->readUint16BE();
-	_resMap.numTypes++;
+	const uint16 numTypes = _stream->readUint16BE();
+	if (numTypes == 0xffff)
+		return false;
+	_resMap.numTypes = numTypes + 1;
+
+	if (_stream->err() || _stream->eos())
+		return false;
 
 	_stream->seek(_mapOffset + _resMap.typeOffset + 2);
-	_resTypes = new ResType[_resMap.numTypes];
 
 	debug(8, "numResTypes: %d total size: %u", _resMap.numTypes, unsigned(_stream->size()));
 
 	if (_stream->pos() + _resMap.numTypes * 8 > _stream->size())
-		error("MacResManager::readMap(): incorrect resource map, too big, %d types", _resMap.numTypes);
+		return false;
 
-	int totalItems = 0;
+	_resTypes = new ResType[_resMap.numTypes];
+	uint64 totalItems = 0;
 
 	for (int i = 0; i < _resMap.numTypes; i++) {
 		_resTypes[i].id = _stream->readUint32BE();
@@ -1027,8 +1132,18 @@ void MacResManager::readMap() {
 		debug(8, "resType: <%s> items: %d offset: %d (0x%x)", tag2str(_resTypes[i].id), _resTypes[i].items,  _resTypes[i].offset, _resTypes[i].offset);
 	}
 
-	if (totalItems * 4 > _stream->size())
-		error("MacResManager::readMap(): incorrect resource map, too big, %d total items", totalItems);
+	if (_stream->err() || _stream->eos() || totalItems * 12 > (uint64)_stream->size()) {
+		delete[] _resTypes; _resTypes = nullptr;
+		return false;
+	}
+
+	for (int i = 0; i < _resMap.numTypes; i++) {
+		const uint32 itemListOffset = _resTypes[i].offset + _mapOffset + _resMap.typeOffset;
+		if (itemListOffset > streamSize || itemListOffset + _resTypes[i].items * 12 > streamSize) {
+			delete[] _resTypes; _resTypes = nullptr;
+			return false;
+		}
+	}
 
 	_resLists = new ResPtr[_resMap.numTypes];
 
@@ -1060,6 +1175,8 @@ void MacResManager::readMap() {
 			}
 		}
 	}
+
+	return true;
 }
 
 Path MacResManager::constructAppleDoubleName(const Path &name) {

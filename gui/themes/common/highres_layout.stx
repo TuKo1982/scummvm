@@ -36,10 +36,13 @@
 		<def var = 'RichTextWidget.InnerMargin' value = '10' scalable = 'yes'/>
 
 		<def var = 'Layout.Spacing' value = '4' scalable = 'yes'/>
+		<def var = 'GameOptions.Spacing' value = '10' scalable = 'yes'/>
 
 		<def var = 'ListWidget.hlLeftPadding' value = '0'/>
 		<def var = 'ListWidget.hlRightPadding' value = '0'/>
 		<def var = 'ListWidget.itemSpacing' value = '2'/>
+
+		<def var = 'GlkOptionsDialog.HeadingMinGap' value = '2'/>
 
 		<def var = 'ShowLauncherLogo' value = '1'/>
 		<def var = 'ShowGlobalMenuLogo' value = '1'/>
@@ -89,6 +92,10 @@
 
 		<widget name = 'OptionsLabel'
 				size = '115, Globals.Line.Height'
+				textalign = 'end'
+		/>
+		<widget name = 'GameOptionsLabel'
+				size = 'Globals.OptionsLabel.Width, Globals.Line.Height'
 				textalign = 'end'
 		/>
 		<widget name = 'ShortOptionsLabel'
@@ -411,7 +418,7 @@
 			<layout type = 'horizontal' padding = '0, 0, 2, 0' spacing = '2'>
 				<widget name = 'IconArea'/>
 			</layout>
-			<layout type = 'horizontal' padding = '0, 0, 2, 0' spacing = '2'>
+			<layout type = 'horizontal' padding = '0, 0, 4, 0' spacing = '2'>
 				<widget name = 'AddGameButton'
 						height = 'Globals.Button.Height'
 				/>
@@ -1164,6 +1171,11 @@
 				/>
 			</layout>
 			<layout type = 'horizontal' padding = '0, 0, 0, 0' spacing = '10' align = 'center'>
+				<widget name = 'KineticScrolling'
+						type = 'Checkbox'
+				/>
+			</layout>
+			<layout type = 'horizontal' padding = '0, 0, 0, 0' spacing = '10' align = 'center'>
 				<widget name = 'UseSystemDialogs'
 						type = 'Checkbox'
 				/>
@@ -1807,17 +1819,17 @@
 						type = 'PopUp'
 				/>
 			</layout>
-			<layout type = 'horizontal' padding = '0, 0, 0, 0' spacing = '10' align = 'center'>
+			<layout type = 'horizontal' padding = '0, 0, 0, 0' spacing = 'Globals.GameOptions.Spacing' align = 'center'>
 				<widget name = 'LangPopupDesc'
-						type = 'OptionsLabel'
+						type = 'GameOptionsLabel'
 				/>
 				<widget name = 'LangPopup'
 						type = 'PopUp'
 				/>
 			</layout>
-			<layout type = 'horizontal' padding = '0, 0, 0, 0' spacing = '10' align = 'center'>
+			<layout type = 'horizontal' padding = '0, 0, 0, 0' spacing = 'Globals.GameOptions.Spacing' align = 'center'>
 				<widget name = 'PlatformPopupDesc'
-						type = 'OptionsLabel'
+						type = 'GameOptionsLabel'
 				/>
 				<widget name = 'PlatformPopup'
 						type = 'PopUp'
@@ -1866,6 +1878,45 @@
 			<widget name = 'Checkintegrity'
 					type = 'Button'
 			/>
+		</layout>
+	</dialog>
+
+	<dialog name = 'GameOptions_Misc' overlays = 'Dialog.GameOptions.TabWidget'>
+		<layout type = 'vertical' padding = '0, 0, 0, 0'>
+			<widget name = 'Container'
+					type = 'ScrollContainerWidget'
+			/>
+		</layout>
+	</dialog>
+
+	<dialog name = 'GameOptions_Misc_Container' overlays = 'GameOptions_Misc.Container' shading = 'dim'>
+		<layout type = 'vertical' padding = '16, 16, 16, 16' spacing = '8'>
+			<layout type = 'horizontal' padding = '0, 0, 0, 0' spacing = '10' align = 'center'>
+				<widget name = 'EnableHotspots'
+						type = 'Checkbox'
+				/>
+			</layout>
+			<layout type = 'horizontal' padding = '0, 0, 0, 0' spacing = '10' align = 'center'>
+				<widget name = 'HotspotMarkerPopupDesc'
+						type = 'OptionsLabel'
+				/>
+				<widget name = 'HotspotMarkerPopup'
+						type = 'PopUp'
+				/>
+			</layout>
+			<layout type = 'horizontal' padding = '0, 0, 0, 0' spacing = '10' align = 'center'>
+				<widget name = 'ShowHotspotText'
+						type = 'Checkbox'
+				/>
+			</layout>
+			<layout type = 'horizontal' padding = '0, 0, 0, 0' spacing = '10' align = 'center'>
+				<widget name = 'HotspotKeyModePopupDesc'
+						type = 'OptionsLabel'
+				/>
+				<widget name = 'HotspotKeyModePopup'
+						type = 'PopUp'
+				/>
+			</layout>
 		</layout>
 	</dialog>
 
@@ -2932,6 +2983,14 @@
 					/>
 				</layout>
 				<widget name = 'SaveAsImage'
+						type = 'Checkbox'
+						width = '140'
+				/>
+				<widget name = 'FitToPage'
+						type = 'Checkbox'
+						width = '140'
+				/>
+				<widget name = 'Center'
 						type = 'Checkbox'
 						width = '140'
 				/>

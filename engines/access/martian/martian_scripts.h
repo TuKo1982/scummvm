@@ -47,12 +47,12 @@ private:
 	void cmdSpecial7();
 
 protected:
-	void executeSpecial(int commandIndex, int param1, int param2) override;
-	void executeCommand(int commandIndex) override;
+	bool executeSpecial(int commandIndex, int param1, int param2) override;
 
 public:
 	MartianScripts(AccessEngine *vm);
 	~MartianScripts();
+
 };
 
 } // End of namespace Martian

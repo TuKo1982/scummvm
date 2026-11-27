@@ -41,10 +41,10 @@ void Characters::draw() {
 
 	// Write title
 	setReduced(false);
-	writeString(0, 0, STRING["dialogs.view_characters.title"], ALIGN_MIDDLE);
+	writeString(0, 0, "View all characters", ALIGN_MIDDLE);
 
 	if (g_globals->_roster.empty()) {
-		writeString(0, 40, STRING["dialogs.misc.no_characters"], ALIGN_MIDDLE);
+		writeString(0, 40, "No available characters", ALIGN_MIDDLE);
 
 	} else {
 		// Write out the roster
@@ -67,14 +67,16 @@ void Characters::draw() {
 			s.blitFrom(portrait, Common::Rect(0, 0, 30, 30),
 				Common::Rect(pt.x + 2, pt.y + 2, pt.x + 17, pt.y + 17));
 
-			writeString(pt.x - _innerBounds.left + 22, pt.y - _innerBounds.top + 5, c._name);
+			Common::String name = truncateString(c._name, _innerBounds.width() / 3 - 22);
+
+			writeString(pt.x - _innerBounds.left + 22, pt.y - _innerBounds.top + 5, name);
 		}
 
 		setReduced(false);
-		writeString(0, 152, STRING["enhdialogs.characters.left_click"], ALIGN_MIDDLE);
+		writeString(0, 152, "Left click portraits to view", ALIGN_MIDDLE);
 	}
 
-	writeString(135, 174, STRING["enhdialogs.misc.go_back"]);
+	writeString(135, 174, "Go back");
 }
 
 bool Characters::msgMouseDown(const MouseDownMessage &msg) {

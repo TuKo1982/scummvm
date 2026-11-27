@@ -30,7 +30,34 @@ namespace MM1 {
 namespace ViewsEnh {
 namespace Locations {
 
+static const int BTN_SIZE = 10;
+static const int OPTION_X = 0;
+static const int OPTION_Y = 45;
+static const int OPTION_SPACING = 11;
+static const int OPTION_TEXT_X = OPTION_X + BTN_SIZE;
+
+static Common::Rect getOptionButtonRect(int row) {
+	const int y = OPTION_Y + OPTION_SPACING * row;
+	return Common::Rect(OPTION_X, y, OPTION_X + BTN_SIZE, y + BTN_SIZE);
+}
+
+static Common::String getOptionText(const Common::String &text) {
+	const char *s = text.c_str();
+
+	// Option strings highlight their hotkey as "\x01NNx".
+	if (*s == '\x01' && s[1] && s[2] && s[3])
+		return Common::String(s + 4);
+	if (*s)
+		return Common::String(s + 1);
+
+	return text;
+}
+
 Temple::Temple() : Location("Temple", LOC_TEMPLE) {
+	addButton(getOptionButtonRect(0), Common::KEYCODE_h);
+	addButton(getOptionButtonRect(1), Common::KEYCODE_u);
+	addButton(getOptionButtonRect(2), Common::KEYCODE_r);
+	addButton(getOptionButtonRect(3), Common::KEYCODE_d);
 	addButton(&_escSprite, Common::Point(24, 100), 0, KEYBIND_ESCAPE);
 }
 
@@ -45,50 +72,65 @@ void Temple::draw() {
 	Location::draw();
 
 	setReduced(false);
-	writeLine(0, STRING["enhdialogs.temple.title"], ALIGN_MIDDLE);
-	writeLine(1, STRING["enhdialogs.location.options_for"], ALIGN_MIDDLE);
-	writeLine(3, camelCase(g_globals->_currCharacter->_name), ALIGN_MIDDLE);
+	writeLine(0, "Temple", ALIGN_MIDDLE);
+	writeLine(1, "options for", ALIGN_MIDDLE);
+	writeString(0, 23, camelCase(g_globals->_currCharacter->_name), ALIGN_MIDDLE);
 
 	setReduced(true);
-	writeLine(5, STRING["enhdialogs.temple.heal"]);
-	writeLine(6, STRING["enhdialogs.temple.uncurse"]);
-	writeLine(7, STRING["enhdialogs.temple.realign"]);
-	writeLine(8, STRING["enhdialogs.temple.donate"]);
-
-	writeLine(5, _healCost ?
-		Common::String::format("%d", _healCost).c_str() : "----",
-		ALIGN_RIGHT);
-	writeLine(6, _uncurseCost ?
-		Common::String::format("%d", _uncurseCost).c_str() : "----",
-		ALIGN_RIGHT);
-	writeLine(7, _alignmentCost ?
-		Common::String::format("%d", _alignmentCost).c_str() : "----",
-		ALIGN_RIGHT);
-	writeLine(8, Common::String::format("%d", _donateCost).c_str(),
-		ALIGN_RIGHT);
+	writeOption(0, 'H', "\x01""37Heal",
+		_healCost ? Common::String::format("%d", _healCost) : "----");
+	writeOption(1, 'U', "\x01""37Uncurse",
+		_uncurseCost ? Common::String::format("%d", _uncurseCost) : "----");
+	writeOption(2, 'R', "\x01""37Re-align",
+		_alignmentCost ? Common::String::format("%d", _alignmentCost) : "----");
+	writeOption(3, 'D', "\x01""37Donate",
+		Common::String::format("%d", _donateCost));
 
 	setReduced(false);
-	writeLine(10, STRING["enhdialogs.location.gold"]);
+	writeLine(10, "Gold");
 	writeLine(10, Common::String::format("%d",
 		g_globals->_currCharacter->_gold), ALIGN_RIGHT);
 
 	setReduced(true);
-	writeString(27, 122, STRING["enhdialogs.location.esc"]);
+	writeString(27, 122, "Esc");
+}
+
+void Temple::writeOption(int row, char c, const Common::String &text,
+		const Common::String &cost) {
+	const int y = OPTION_Y + OPTION_SPACING * row;
+	const int textY = y + (BTN_SIZE - 8) / 2 + 1;
+
+	Graphics::ManagedSurface btnSmall(BTN_SIZE, BTN_SIZE);
+	btnSmall.blitFrom(g_globals->_blankButton, Common::Rect(0, 0, 20, 20),
+		Common::Rect(0, 0, BTN_SIZE, BTN_SIZE));
+
+	Graphics::ManagedSurface s = getSurface();
+	s.blitFrom(btnSmall, Common::Point(OPTION_X + _bounds.borderSize(),
+		y + _bounds.borderSize()));
+
+	writeString(OPTION_X + (BTN_SIZE / 2) + 1, textY,
+		Common::String::format("%c", c), ALIGN_MIDDLE);
+	writeString(OPTION_TEXT_X, textY, getOptionText(text));
+	writeString(0, textY, cost, ALIGN_RIGHT);
 }
 
 bool Temple::msgKeypress(const KeypressMessage &msg) {
 	switch (msg.keycode) {
 	case Common::KEYCODE_h:
-		restoreHealth();
+		if (_healCost)
+			restoreHealth();
 		break;
 	case Common::KEYCODE_u:
-		uncurseItems();
+		if (_uncurseCost)
+			uncurseItems();
 		break;
 	case Common::KEYCODE_r:
-		restoreAlignment();
+		if (_alignmentCost)
+			restoreAlignment();
 		break;
 	case Common::KEYCODE_d:
-		donate();
+		if (_donateCost)
+			donate();
 		break;
 	case Common::KEYCODE_g:
 		g_globals->_currCharacter->gatherGold();
@@ -112,10 +154,16 @@ bool Temple::msgAction(const ActionMessage &msg) {
 }
 
 bool Temple::msgGame(const GameMessage &msg) {
-	Location::msgGame(msg);
 	if (msg._name == "UPDATE")
 		updateCosts();
+
+	Location::msgGame(msg);
 	return true;
+}
+
+void Temple::charSwitched(Character *priorChar) {
+	updateCosts();
+	PartyView::charSwitched(priorChar);
 }
 
 void Temple::updateCosts() {
@@ -136,7 +184,7 @@ void Temple::updateCosts() {
 		_isEradicated = true;
 	} else if (c._condition & BAD_CONDITION) {
 		_healCost = HEAL_COST2[townNum];
-	} else if (c._condition || c._hp < c._hpMax) {
+	} else if (c._condition || c._hpCurrent < c._hpMax) {
 		_healCost = HEAL_COST3[townNum];
 	}
 
@@ -161,13 +209,15 @@ void Temple::restoreHealth() {
 	if (subtractGold(_healCost)) {
 		Character &c = *g_globals->_currCharacter;
 		c._condition = FINE;
-		c._hpCurrent = c._hp;
+		c._hpMax = c._hp;
+		c._hpCurrent = c._hpMax;
 
 		if (_isEradicated) {
 			c._age += 10;
 			--c._endurance;
 		}
 
+		updateCosts();
 		redraw();
 	}
 }
@@ -185,6 +235,7 @@ void Temple::uncurseItems() {
 			}
 		}
 
+		updateCosts();
 		redraw();
 	}
 }
@@ -193,8 +244,9 @@ void Temple::restoreAlignment() {
 	if (subtractGold(_alignmentCost)) {
 		Character &c = *g_globals->_currCharacter;
 		c._alignment = c._alignmentInitial;
-		c._alignmentCtr = ALIGNMENT_VALS[c._alignment];
+		c._alignmentCtr = ALIGNMENT_VALS[c._alignment - 1];
 
+		updateCosts();
 		redraw();
 	}
 }
@@ -217,9 +269,9 @@ void Temple::donate() {
 				g_globals->_activeSpells._arr[i] = 75;
 
 			Sound::sound(SOUND_3);
-			displayMessage(STRING["dialogs.temple.protected"]);
+			displayMessage("*** Today you shall be protected!");
 		} else {
-			displayMessage(STRING["dialogs.temple.thankyou"]);
+			displayMessage("Thank you!");
 		}
 	}
 }

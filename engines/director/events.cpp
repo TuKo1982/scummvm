@@ -37,6 +37,7 @@
 #include "director/sprite.h"
 #include "director/window.h"
 #include "director/castmember/castmember.h"
+#include "director/debugger/debugtools.h"
 
 namespace Director {
 
@@ -51,13 +52,32 @@ bool DirectorEngine::pollEvent(Common::Event &event) {
 	return g_system->getEventManager()->pollEvent(event);
 }
 
-bool DirectorEngine::processEvents(bool captureClick, bool skipWindowManager) {
+bool DirectorEngine::processSysEvents(bool captureClick, bool skipWindowManager) {
 	debugC(9, kDebugEvents, "\n@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@");
 	debugC(9, kDebugEvents, "@@@@   Processing events");
 	debugC(9, kDebugEvents, "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n");
 
 	Common::Event event;
 	while (pollEvent(event)) {
+		if (Director::DT::isMouseInputIgnored()) {
+			if (Common::isMouseEvent(event)) {
+				if (event.type == Common::EVENT_LBUTTONDOWN) {
+					Window *window = g_director->getCurrentWindow();
+					Score *score = window->getCurrentMovie()->getScore();
+					uint16 spriteId = 0;
+
+					if (g_director->getVersion() < 400)
+						spriteId = score->getActiveSpriteIDFromPos(event.mouse);
+					else
+						spriteId = score->getMouseSpriteIDFromPos(event.mouse);
+
+					Director::DT::setSelectedChannel(spriteId);
+					window->render(true);
+				}
+				continue;
+			}
+		}
+
 		if (skipWindowManager || !_wm->processEvent(event)) {
 			// We only want to handle these events if the event
 			// wasn't handled by the window manager.
@@ -113,16 +133,27 @@ void DirectorEngine::processEventQUIT() {
 	}
 }
 
-bool Window::processEvent(Common::Event &event) {
+bool Window::processSysEvent(Common::Event &event) {
 	bool flag = false;
 
-	if (_currentMovie && _currentMovie->processEvent(event))
-		flag = true;
+	if (g_lingo) {
+		Window *prev = g_director->getCurrentWindow();
+		prev->incRefCount();
+		g_director->setCurrentWindow(this);
+		g_lingo->switchStateFromWindow();
+
+		if (_currentMovie && _currentMovie->processSysEvent(event))
+			flag = true;
+
+		g_director->setCurrentWindow(prev);
+		prev->decRefCount();
+		g_lingo->switchStateFromWindow();
+	}
 
 	return flag;
 }
 
-bool Movie::processEvent(Common::Event &event) {
+bool Movie::processSysEvent(Common::Event &event) {
 	// When in GUI message box is being shown, movie may record clicking on the message box as a movie event
 	// Make sure that these events (mouseUp, mouseDown) are not recorded in the movie
 	if (_inGuiMessageBox) {
@@ -131,10 +162,11 @@ bool Movie::processEvent(Common::Event &event) {
 
 	Score *sc = getScore();
 	if (sc->getCurrentFrameNum() > sc->getFramesNum()) {
-		warning("processEvents: request to access frame %d of %d", sc->getCurrentFrameNum(), sc->getFramesNum());
+		warning("Movie::processSysEvent: request to access frame %d of %d", sc->getCurrentFrameNum(), sc->getFramesNum());
 		return false;
 	}
 	uint16 spriteId = 0;
+	bool result = true;
 
 	if (event.mouse != Common::Point(-1, -1)) {
 		if (g_director->getVersion() < 400)
@@ -143,6 +175,7 @@ bool Movie::processEvent(Common::Event &event) {
 			spriteId = _score->getMouseSpriteIDFromPos(event.mouse);
 
 		_currentHoveredSpriteId = spriteId;
+		_lastMousePos = event.mouse;
 	}
 
 	Common::Point pos;
@@ -166,7 +199,7 @@ bool Movie::processEvent(Common::Event &event) {
 		// if we are moving out of bounds, then we don't hilite it anymore
 		if (_currentHiliteChannelId && (sc->_channels[_currentHiliteChannelId]->isMouseIn(pos) != kCollisionYes)) {
 			g_director->getCurrentWindow()->setDirty(true);
-			g_director->getCurrentWindow()->addDirtyRect(sc->_channels[_currentHiliteChannelId]->getBbox());
+			sc->_channels[_currentHiliteChannelId]->setDirty();
 			_currentHiliteChannelId = 0;
 		}
 
@@ -175,19 +208,15 @@ bool Movie::processEvent(Common::Event &event) {
 			if (spriteId > 0 && sc->_channels[spriteId]->_sprite->shouldHilite()) {
 				_currentHiliteChannelId = spriteId;
 				g_director->getCurrentWindow()->setDirty(true);
-				g_director->getCurrentWindow()->addDirtyRect(sc->_channels[_currentHiliteChannelId]->getBbox());
+				sc->_channels[_currentHiliteChannelId]->setDirty();
 			}
 		}
 
 		if (_currentDraggedChannel) {
 			if (_currentDraggedChannel->_sprite->_moveable) {
 				pos = _draggingSpriteOffset + event.mouse;
-				if (!_currentDraggedChannel->_sprite->_trails) {
-					g_director->getCurrentMovie()->getWindow()->addDirtyRect(_currentDraggedChannel->getBbox());
-				}
 				_currentDraggedChannel->setPosition(pos.x, pos.y, true);
-				_currentDraggedChannel->_dirty = true;
-				g_director->getCurrentMovie()->getWindow()->addDirtyRect(_currentDraggedChannel->getBbox());
+				_currentDraggedChannel->setDirty();
 			} else {
 				_currentDraggedChannel = nullptr;
 			}
@@ -218,7 +247,7 @@ bool Movie::processEvent(Common::Event &event) {
 				}
 			}
 		}
-		return true;
+		return result;
 
 	case Common::EVENT_LBUTTONDOWN:
 	case Common::EVENT_RBUTTONDOWN:
@@ -231,7 +260,7 @@ bool Movie::processEvent(Common::Event &event) {
 
 			if (g_director->getVersion() >= 600) {
 				if (_lastClickedSpriteId && _lastClickedSpriteId != spriteId) {
-					queueInputEvent(kEventMouseUpOutSide, _lastClickedSpriteId, pos);
+					processInputEvent(kEventMouseUpOutSide, _lastClickedSpriteId, pos);
 				}
 			}
 
@@ -253,30 +282,30 @@ bool Movie::processEvent(Common::Event &event) {
 				if (g_director->getPlatform() == Common::kPlatformMacintosh) {
 					// On Mac, when the mouse button and Control key are pressed
 					// at the same time, this simulates right button click
-					if (_keyFlags & Common::KBD_CTRL) {
+					if (_vm->_keyFlags & Common::KBD_CTRL) {
 						ev = kEventRightMouseDown;
 					}
 				}
 			}
 
-			debugC(3, kDebugEvents, "Movie::processEvent(): Button Down @(%d, %d), movie '%s'", pos.x, pos.y, _macName.c_str());
-			queueInputEvent(ev, 0, pos);
+			debugC(3, kDebugEvents, "Movie::processSysEvent(): Button Down @(%d, %d), movie '%s'", pos.x, pos.y, _macName.c_str());
+			result = processInputEvent(ev, 0, pos);
 
 			// D5 has special behavior here
 			if (g_director->getVersion() >= 500 && g_director->getVersion() < 600) {
 				if (_lastClickedSpriteId)
-					queueInputEvent(kEventMouseEnter, _lastClickedSpriteId, pos);
+					processInputEvent(kEventMouseEnter, _lastClickedSpriteId, pos);
 			}
 		}
 
-		return true;
+		return result;
 
 	case Common::EVENT_LBUTTONUP:
 	case Common::EVENT_RBUTTONUP:
 		{
 			pos = event.mouse;
 
-			debugC(3, kDebugEvents, "Movie::processEvent(): Button Up @(%d, %d), movie '%s'", pos.x, pos.y, _macName.c_str());
+			debugC(3, kDebugEvents, "Movie::processSysEvent(): Button Up @(%d, %d), movie '%s'", pos.x, pos.y, _macName.c_str());
 
 			LEvent ev = kEventMouseUp;
 			// In D5 and up, right mouse clicks don't trigger the mouseUp handler.
@@ -288,46 +317,46 @@ bool Movie::processEvent(Common::Event &event) {
 				if (g_director->getPlatform() == Common::kPlatformMacintosh) {
 					// On Mac, when the mouse button and Control key are pressed
 					// at the same time, this simulates right button click
-					if (_keyFlags & Common::KBD_CTRL) {
+					if (_vm->_keyFlags & Common::KBD_CTRL) {
 						ev = kEventRightMouseUp;
 					}
 				}
 			}
 
-			queueInputEvent(ev, 0, pos);
+			result = processInputEvent(ev, 0, pos);
 
 			// D5 has special behavior here
 			if (g_director->getVersion() >= 500 && g_director->getVersion() < 600) {
 				if (spriteId)
-					queueInputEvent(kEventMouseLeave, spriteId, pos);
+					processInputEvent(kEventMouseLeave, spriteId, pos);
 			}
 
 			sc->renderCursor(pos);
 		}
-		return true;
+		return result;
 
 	case Common::EVENT_KEYDOWN:
-		_keyCode = _vm->_KeyCodes.contains(event.kbd.keycode) ? _vm->_KeyCodes[event.kbd.keycode] : 0;
-		_key = event.kbd.ascii;
+		_vm->_keyCode = _vm->_KeyCodes.contains(event.kbd.keycode) ? _vm->_KeyCodes[event.kbd.keycode] : 0;
+		_vm->_key = event.kbd.ascii;
 		// While most non-letter keys don't affect "the keyPress", there
 		// are some that do and (sadly) we have to account for that.
 		switch (event.kbd.keycode) {
 		case Common::KEYCODE_LEFT:
-			_key = 28;
+			_vm->_key = 28;
 			break;
 		case Common::KEYCODE_RIGHT:
-			_key = 29;
+			_vm->_key = 29;
 			break;
 		case Common::KEYCODE_UP:
-			_key = 30;
+			_vm->_key = 30;
 			break;
 		case Common::KEYCODE_DOWN:
-			_key = 31;
+			_vm->_key = 31;
 			break;
 		default:
 			break;
 		}
-		_keyFlags = event.kbd.flags;
+		_vm->_keyFlags = event.kbd.flags;
 
 		if (event.kbd.keycode == Common::KEYCODE_LSHIFT || event.kbd.keycode == Common::KEYCODE_RSHIFT ||
 			event.kbd.keycode == Common::KEYCODE_LCTRL || event.kbd.keycode == Common::KEYCODE_RCTRL ||
@@ -337,21 +366,21 @@ bool Movie::processEvent(Common::Event &event) {
 			return true;
 		}
 
-		debugC(1, kDebugEvents, "Movie::processEvent(): movie '%s', keycode: %d", _macName.c_str(), _keyCode);
+		debugC(1, kDebugEvents, "Movie::processEvent(): movie '%s', keycode: %d", _macName.c_str(), _vm->_keyCode);
 
 		_lastEventTime = g_director->getMacTicks();
 		_lastKeyTime = _lastEventTime;
 		if (_timeOutKeyDown)
 			_lastTimeOut = _lastEventTime;
 
-		queueInputEvent(kEventKeyDown, sc->getSpriteIDOfActiveWidget());
+		result = processInputEvent(kEventKeyDown, sc->getSpriteIDOfActiveWidget());
 		g_director->loadSlowdownCooloff();
-		return true;
+		return result;
 
 	case Common::EVENT_KEYUP:
-		queueInputEvent(kEventKeyUp, sc->getSpriteIDOfActiveWidget());
-		_keyFlags = event.kbd.flags;
-		return true;
+		result = processInputEvent(kEventKeyUp, sc->getSpriteIDOfActiveWidget());
+		_vm->_keyFlags = event.kbd.flags;
+		return result;
 
 	default:
 		break;
@@ -404,11 +433,16 @@ bool Window::processWMEvent(Graphics::WindowClick click, Common::Event &event) {
 		break;
 	}
 
-	flag |= processEvent(event);
+	flag |= processSysEvent(event);
 	return flag;
 }
 
 void Window::sendWindowEvent(LEvent event) {
+	// Built-in window events introduced in D5.
+	// Could fire if lower-version has a similarly named event.
+	if (_vm->getVersion() < 500)
+		return;
+
 	if (_currentMovie && _window->isVisible() && !_isStage) {
 		// We cannot call processEvent here directly because it might
 		// be called from within another event processing (like 'on startMovie'	)

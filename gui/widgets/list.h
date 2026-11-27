@@ -30,6 +30,7 @@
 namespace GUI {
 
 class ScrollBarWidget;
+class FluidScroller;
 
 enum NumberingMode {
 	kListNumberingOff	= -1,
@@ -60,6 +61,7 @@ public:
 	};
 
 	typedef Common::Array<ListData> ListDataArray;
+	~ListWidget() override;
 
 protected:
 	Common::U32StringArray	_list;
@@ -76,6 +78,14 @@ protected:
 	bool			_multiSelectEnabled;	/// Flag for multi-selection
 	ScrollBarWidget	*_scrollBar;
 	int				_currentKeyDown;
+
+	float			_scrollPos;
+	FluidScroller	*_fluidScroller;
+	bool			_wasAnimating;
+	bool			_isMouseDown;
+	bool			_isDragging;
+	int				_dragStartY;
+	int				_dragLastY;
 
 	Common::String	_quickSelectStr;
 	uint32			_quickSelectTime;
@@ -101,6 +111,9 @@ protected:
 
 	FilterMatcher	_filterMatcher;
 	void			*_filterMatcherArg;
+
+	static const int kDragThreshold = 5;
+
 public:
 	ListWidget(Dialog *boss, const Common::String &name, const Common::U32String &tooltip = Common::U32String(), uint32 cmd = 0);
 	ListWidget(Dialog *boss, int x, int y, int w, int h, bool scale, const Common::U32String &tooltip = Common::U32String(), uint32 cmd = 0);
@@ -118,6 +131,8 @@ public:
 	int getSelected() const						{ return (_filter.empty() || _selectedItem == -1) ? _selectedItem : _listIndex[_selectedItem]; }
 
 	const Common::U32String getSelectedString() const	{ return stripGUIformatting(_list[_selectedItem]); }
+
+	Common::U32String getSpokenDescription() const override;
 
 	/// Get visual position (index in filtered list) from real data index
 	int getVisualPos(int dataIndex) const;
@@ -157,6 +172,7 @@ public:
 	void setFilter(const Common::U32String &filter, bool redraw = true);
 
 	void handleTickle() override;
+	void applyScrollPos();
 	void handleMouseDown(int x, int y, int button, int clickCount) override;
 	void handleMouseUp(int x, int y, int button, int clickCount) override;
 	void handleMouseWheel(int x, int y, int direction) override;
@@ -165,6 +181,9 @@ public:
 	bool handleKeyDown(Common::KeyState state) override;
 	bool handleKeyUp(Common::KeyState state) override;
 	void handleCommand(CommandSender *sender, uint32 cmd, uint32 data) override;
+
+	void cancelDrag() override;
+	void cancelTickle() override;
 
 	void reflowLayout() override;
 
@@ -200,6 +219,10 @@ protected:
 
 	/// Check if an item at a given position is selectable
 	virtual bool isItemSelectable(int item) const { return true; }
+
+	// Searches for the next selectable item in the given direction (1 for down, -1 for up) starting from 'item' and returns its index.
+	// Returns -1 if no selectable item is found.
+	int findSelectableItem(int item, int direction) const;
 
 	virtual ThemeEngine::WidgetStateInfo getItemState(int item) const { return _state; }
 

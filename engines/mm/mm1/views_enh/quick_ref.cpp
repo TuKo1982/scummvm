@@ -20,6 +20,7 @@
  */
 
 #include "mm/mm1/views_enh/quick_ref.h"
+#include "mm/mm1/data/text.h"
 #include "mm/mm1/views_enh/character_info.h"
 #include "mm/mm1/maps/maps.h"
 #include "mm/mm1/globals.h"
@@ -29,9 +30,9 @@ namespace MM1 {
 namespace ViewsEnh {
 
 #define COLUMN_NUM 5
-#define COLUMN_NAME 30
-#define COLUMN_CLASS 113
-#define COLUMN_LEVEL 157
+#define COLUMN_NAME 22
+#define COLUMN_CLASS 117
+#define COLUMN_LEVEL 162
 #define COLUMN_HP 175
 #define COLUMN_SP 211
 #define COLUMN_AC 245
@@ -55,17 +56,17 @@ void QuickRef::draw() {
 	ScrollPopup::draw();
 
 	// Title
-	writeString(0, 0, STRING["enhdialogs.quickref.title"], ALIGN_MIDDLE);
+	writeString(0, 0, "Quick Reference Chart", ALIGN_MIDDLE);
 
 	// Header line
 	writeString(COLUMN_NUM, 20, "#");
-	writeString(COLUMN_NAME, 20, STRING["enhdialogs.quickref.headers.name"]);
-	writeString(COLUMN_CLASS, 20, STRING["enhdialogs.quickref.headers.class"]);
-	writeString(COLUMN_LEVEL, 20, STRING["enhdialogs.quickref.headers.level"], ALIGN_RIGHT);
-	writeString(COLUMN_HP, 20, STRING["enhdialogs.quickref.headers.hp"]);
-	writeString(COLUMN_SP, 20, STRING["enhdialogs.quickref.headers.sp"]);
-	writeString(COLUMN_AC, 20, STRING["enhdialogs.quickref.headers.ac"]);
-	writeString(COLUMN_CONDITION, 20, STRING["enhdialogs.quickref.headers.cond"]);
+	writeString(COLUMN_NAME, 20, "Name");
+	writeString(COLUMN_CLASS, 20, "Cls");
+	writeString(COLUMN_LEVEL, 20, "Lvl", ALIGN_RIGHT);
+	writeString(COLUMN_HP, 20, "H.P.");
+	writeString(COLUMN_SP, 20, "S.P.");
+	writeString(COLUMN_AC, 20, "A.C.");
+	writeString(COLUMN_CONDITION, 20, "Cond");
 
 	// Write out individual character lines
 	for (uint i = 0; i < g_globals->_party.size(); ++i)
@@ -81,10 +82,9 @@ void QuickRef::writeCharacterLine(int charNum) {
 	writeChar(COLUMN_NUM, yp, '1' + charNum);
 	writeChar(')');
 
-	writeString(COLUMN_NAME, yp, c._name);
+	writeString(COLUMN_NAME, yp, truncateString(c._name, COLUMN_CLASS - COLUMN_NAME - 3));
 
-	Common::String classStr = STRING[Common::String::format(
-		"stats.classes.%d", c._class)];
+	Common::String classStr = CLASS_NAMES[c._class - 1];
 	writeString(COLUMN_CLASS, yp, Common::String(
 		classStr.c_str(), classStr.c_str() + 3));
 
@@ -105,6 +105,12 @@ void QuickRef::writeCharacterLine(int charNum) {
 
 	setTextColor(c.conditionColor());
 	Common::String condStr = c.getConditionString(c.worstCondition());
+
+	// Keep long condition names within their column
+	if (condStr == "Stone")
+		condStr = "Ston";
+	else if (condStr.size() > 5)
+		condStr = Common::String(condStr.c_str(), 5);
 	writeString(COLUMN_CONDITION, yp, condStr);
 
 	setTextColor(0);

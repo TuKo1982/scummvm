@@ -117,8 +117,8 @@ public:
 	int16 getOverlayHeight() const override { return _videoMode.overlayHeight; }
 	int16 getOverlayWidth() const override { return _videoMode.overlayWidth; }
 
-	void setMouseCursor(const void *buf, uint w, uint h, int hotspotX, int hotspotY, uint32 keycolor, bool dontScale = false, const Graphics::PixelFormat *format = NULL, const byte *mask = NULL) override;
-	void setMouseCursor(const void *buf, uint w, uint h, int hotspotX, int hotspotY, uint32 keycolor, bool dontScale, const Graphics::PixelFormat *format, const byte *mask, bool disableKeyColor);
+	void setMouseCursor(const void *buf, uint w, uint h, int hotspotX, int hotspotY, uint32 keycolor, const Graphics::PixelFormat *format, const byte *mask, frac_t scaleX, frac_t scaleY) override;
+	void setMouseCursor(const void *buf, uint w, uint h, int hotspotX, int hotspotY, uint32 keycolor, const Graphics::PixelFormat *format, const byte *mask, frac_t scaleX, frac_t scaleY, bool disableKeyColor);
 	void setCursorPalette(const byte *colors, uint start, uint num) override;
 
 #ifdef USE_OSD
@@ -203,8 +203,6 @@ protected:
 	virtual SDL_Surface *SDL_SetVideoMode(int width, int height, int bpp, Uint32 flags);
 	virtual void SDL_UpdateRects(SDL_Surface *screen, int numrects, SDL_Rect *rects);
 	int SDL_SetColors(SDL_Surface *surface, SDL_Color *colors, int firstcolor, int ncolors);
-	int SDL_SetAlpha(SDL_Surface *surface, Uint32 flag, Uint8 alpha);
-	int SDL_SetColorKey(SDL_Surface *surface, Uint32 flag, Uint32 key);
 #endif
 
 	/** Unseen game screen */
@@ -245,9 +243,7 @@ protected:
 		bool needTextureUpdate;
 		bool needDisplayResize;
 #endif
-#ifdef USE_RGB_COLOR
 		bool formatChanged;
-#endif
 
 		TransactionDetails() {
 			sizeChanged = false;
@@ -258,9 +254,7 @@ protected:
 			needTextureUpdate = false;
 			needDisplayResize = false;
 #endif
-#ifdef USE_RGB_COLOR
 			formatChanged = false;
-#endif
 		}
 	};
 	TransactionDetails _transactionDetails;
@@ -285,9 +279,7 @@ protected:
 		int screenWidth, screenHeight;
 		int overlayWidth, overlayHeight;
 		int hardwareWidth, hardwareHeight;
-#ifdef USE_RGB_COLOR
 		Graphics::PixelFormat format;
-#endif
 
 		VideoState() {
 			setup = false;
@@ -311,9 +303,7 @@ protected:
 			overlayHeight = 0;
 			hardwareWidth = 0;
 			hardwareHeight = 0;
-#ifdef USE_RGB_COLOR
 			// format set to 0 values by Graphics::PixelFormat constructor
-#endif
 		}
 	};
 	VideoState _videoMode, _oldVideoMode;
@@ -371,32 +361,22 @@ protected:
 		int16 w, h;
 		int16 hotX, hotY;
 
-		// The size and hotspot of the pre-scaled cursor image, in real
+		// The size of the pre-scaled cursor image, in real
 		// coordinates.
 		int16 rW, rH;
-		int16 rHotX, rHotY;
-
-		// The size and hotspot of the pre-scaled cursor image, in game
-		// coordinates.
-		int16 vW, vH;
-		int16 vHotX, vHotY;
 
 		MousePos() : w(0), h(0), hotX(0), hotY(0),
-					rW(0), rH(0), rHotX(0), rHotY(0), vW(0), vH(0),
-					vHotX(0), vHotY(0)
+					rW(0), rH(0)
 			{ }
 	};
 
 	SDL_Rect _mouseLastRect, _mouseNextRect;
 	MousePos _mouseCurState;
-#ifdef USE_RGB_COLOR
 	uint32 _mouseKeyColor;
-#else
-	byte _mouseKeyColor;
-#endif
 	bool _disableMouseKeyColor;
 	byte _mappedMouseKeyColor;
-	bool _cursorDontScale;
+	frac_t _cursorScaleX;
+	frac_t _cursorScaleY;
 	bool _cursorPaletteDisabled;
 	SDL_Surface *_mouseOrigSurface;
 	SDL_Surface *_mouseSurface;
@@ -428,7 +408,7 @@ protected:
 	Common::Rect _focusRect;
 #endif
 
-	virtual void addDirtyRect(int x, int y, int w, int h, bool inOverlay, bool realCoordinates = false);
+	virtual void addDirtyRect(int x, int y, int w, int h, bool inOverlay);
 
 	virtual void drawMouse();
 	virtual void undrawMouse();
@@ -482,13 +462,7 @@ private:
 							 y * getOverlayHeight() / getHeight());
 	}
 
-	/**
-	 * Special case for scalers that use the useOldSrc feature (currently
-	 * only the Edge scalers). The variable is checked after closing the
-	 * overlay, so that the creation of a new output buffer for the scaler
-	 * can be triggered.
-	 */
-	bool _needRestoreAfterOverlay;
+	bool _prevOverlayVisible;
 	bool _prevForceRedraw;
 	bool _prevCursorNeedsRedraw;
 };

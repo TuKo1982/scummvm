@@ -38,6 +38,7 @@ public:
 	void execute() override;
 
 	CursorManager::CursorType getHoverCursor() const override { return (CursorManager::CursorType)_cursorType; }
+	bool cursorSetFromScript() const override { return true; }
 
 protected:
 	Common::String getRecordTypeName() const override { return "TableIndexSetValueHS"; }
@@ -58,18 +59,33 @@ public:
 	void readData(Common::SeekableReadStream &stream) override;
 	void execute() override;
 
+	Common::String getRecordExtraInfo() const override {
+		return Common::String::format("Value %d -> %d (mode %d)", _index, _value, _mode);
+	}
+
 protected:
 	Common::String getRecordTypeName() const override { return "SetValue"; }
 
+	enum SetMode : byte {
+		kAdd		= 0,
+		kSet		= 1,
+		kSetRandom	= 2		// Nancy16+
+	};
+
 	byte _index = 0;
-	bool _shouldSet = false;
+	SetMode _mode = kAdd;
 	int16 _value = kNoTableValue;
+	int16 _randomMax = 0;
 };
 
 class SetValueCombo : public ActionRecord {
 public:
 	void readData(Common::SeekableReadStream &stream) override;
 	void execute() override;
+
+	Common::String getRecordExtraInfo() const override {
+		return Common::String::format("Value %d", _valueIndex);
+	}
 
 protected:
 	Common::String getRecordTypeName() const override { return "SetValueCombo"; }
@@ -83,6 +99,10 @@ class ValueTest : public ActionRecord {
 public:
 	void readData(Common::SeekableReadStream &stream) override;
 	void execute() override;
+
+	Common::String getRecordExtraInfo() const override {
+		return Common::String::format("Value %d. Test type %d, condition %d. Set flag %d", _valueIndex, _testType, _condition, _flagToSet);
+	}
 
 protected:
 	Common::String getRecordTypeName() const override { return "ValueTest"; }
@@ -98,38 +118,73 @@ protected:
 // Sets up to 10 flags at once.
 class EventFlags : public ActionRecord {
 public:
-	EventFlags(bool terse = false) : _isTerse(terse) {}
+	enum FlagsType { kEventFlags, kEventFlagsTerse };
+
+	EventFlags(FlagsType flagsType) : _flagsType(flagsType) {}
 	virtual ~EventFlags() {}
 
 	void readData(Common::SeekableReadStream &stream) override;
 	void execute() override;
 
 	MultiEventFlagDescription _flags;
-	bool _isTerse;
+	FlagsType _flagsType;
+
+	Common::String getRecordExtraInfo() const override;
 
 protected:
-	Common::String getRecordTypeName() const override { return _isTerse ? "EventFlagsTerse" : "EventFlags"; }
+	Common::String getRecordTypeName() const override { return _flagsType == kEventFlagsTerse ? "EventFlagsTerse" : "EventFlags"; }
 };
 
 // Sets up to 10 flags when clicked. Hotspot can move alongside background frame.
 class EventFlagsMultiHS : public EventFlags {
 public:
-	EventFlagsMultiHS(bool isCursor, bool terse = false) : EventFlags(terse), _isCursor(isCursor) {}
+	enum HotspotType { kMultiHS, kCursorHS, kHSTerse };
+
+	EventFlagsMultiHS(HotspotType hotspotType) :
+		EventFlags(hotspotType == kHSTerse ? kEventFlagsTerse : kEventFlags), _hotspotType(hotspotType) {}
 	virtual ~EventFlagsMultiHS() {}
 
 	void readData(Common::SeekableReadStream &stream) override;
 	void execute() override;
 
-	CursorManager::CursorType getHoverCursor() const override { return _hoverCursor; }
+	CursorManager::CursorType getHoverCursor() const override;
+	bool cursorSetFromScript() const override;
 
 	CursorManager::CursorType _hoverCursor = CursorManager::kHotspot;
 	Common::Array<HotspotDescription> _hotspots;
 
-	bool _isCursor;
+	HotspotType _hotspotType;
+
+	bool canHaveHotspot() const override { return true; }
+
+	// Nancy17 sets the flags on the click itself, so the records before this one
+	// see them in the next pass, even when a record after it changes the scene
+	// then (scene 2075, where Bess puts on the costume)
+	bool runsOnClick() const override;
 
 protected:
-	bool canHaveHotspot() const override { return true; }
-	Common::String getRecordTypeName() const override { return _isCursor ? (_isTerse ? "EventFlagsHSTerse" : "EventFlagsCursorHS") : "EventFlagsMultiHS"; }
+	Common::String getRecordTypeName() const override {
+		switch (_hotspotType) {
+		case kCursorHS:
+			return "EventFlagsCursorHS";
+		case kHSTerse:
+			return "EventFlagsHSTerse";
+		default:
+			return "EventFlagsMultiHS";
+		}
+	}
+};
+
+// Nancy 11+ AR 96. Sets each of a list of event flags to a random boolean value.
+class RandomizeEventFlags : public ActionRecord {
+public:
+	void readData(Common::SeekableReadStream &stream) override;
+	void execute() override;
+
+	Common::Array<int16> _flagLabels;
+
+protected:
+	Common::String getRecordTypeName() const override { return "RandomizeEventFlags"; }
 };
 
 // Sets the difficulty level for the current save. Only appears at the start of the game.
