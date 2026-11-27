@@ -30,7 +30,7 @@
 #include <proto/dos.h>
 #include <stdio.h>
 
-#ifndef USE_NEWLIB
+#if !defined(USE_NEWLIB) && !defined(AMIGAOS3)
 #include <strings.h>
 #endif
 

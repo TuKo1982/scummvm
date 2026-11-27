@@ -19,7 +19,7 @@
  *
  */
 
-#if defined(__amigaos4__)
+#if defined(__amigaos4__) || defined(AMIGAOS3)
 
 #include "backends/fs/amigaos/amigaos-fs-factory.h"
 #include "backends/fs/amigaos/amigaos-fs.h"

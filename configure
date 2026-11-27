@@ -1926,6 +1926,11 @@ openpandora)
 	_host_cpu=arm
 	_host_alias=arm-angstrom-linux-gnueabi
 	;;
+m68k-amigaos)
+	_host_os=amigaos3
+	_host_cpu=m68k
+	_host_alias=$_host
+	;;
 ppc-amigaos)
 	_host_os=amigaos
 	_host_cpu=powerpc
@@ -3009,7 +3014,13 @@ case $_host_os in
 		append_var LDFLAGS "-specs=3dsx.specs -lctru"
 		append_var LIBS "-lcitro3d -lctru"
 		;;
-	amigaos*)
+	amigaos3)
+		# AmigaOS 3.x on 68040/68060/68080, libnix runtime
+		append_var CXXFLAGS "-noixemul"
+		append_var LDFLAGS "-noixemul"
+		append_var CXXFLAGS "-Wno-format"
+		;;
+	amigaos)
 		_port_mk="backends/platform/sdl/amigaos/amigaos.mk"
 		add_line_to_config_mk 'AMIGAOS = 1'
 		# -mlongcall is needed to fix relocation errors,
@@ -3904,6 +3915,54 @@ if test -n "$_host"; then
 			add_line_to_config_mk 'KOS32_SDK_DIR = '"${KOS32_SDK_DIR}"
 			_port_mk="backends/platform/sdl/kolibrios/kolibrios.mk"
 			;;
+		m68k-amigaos)
+			append_var DEFINES "-DSCUMM_OPTIMISED_CODE"
+			append_var DEFINES "-DDISABLE_DOSBOX_OPL"
+
+			if test "$_optimizations" = "yes"; then
+				append_var CXXFLAGS "-fomit-frame-pointer"
+			fi
+
+			if test "$_release_build" = "yes"; then
+				append_var DEFINES  "-DNDEBUG"
+				append_var DEFINES  "-DREDUCE_MEMORY_USAGE"
+			fi
+
+			# same feature cut as the native Atari port
+			_sdlnet=no
+			_libcurl=no
+			_enet=no
+			_flac=no
+			_alsa=no
+			_seq_midi=no
+			_sndio=no
+			_timidity=no
+			_mpeg2=no
+			_a52=no
+			_vpx=no
+			_faad=no
+			_fluidsynth=no
+			_fluidlite=no
+			_sonivox=no
+			_opengl_mode=none
+			_tinygl=no
+			_tts=no
+			_fribidi=no
+			_discord=no
+			_text_console=no
+			_mt32emu=no
+			_lua=no
+			_build_hq_scalers=no
+			_cloud=no
+			_curl=no
+			_translation=no
+			_sid_audio=no
+			_nuked_opl=no
+			_detection_features_full=no
+			_dialogs=no
+
+			_port_mk="backends/platform/amigaos3/amigaos3.mk"
+			;;
 		m68k-atari-mint*)
 			# auto -> yes (overriden by $_release_build = yes)
 			#if test "$_debug_build" = "no"; then
@@ -4277,6 +4336,26 @@ case $_backend in
 		if test "$_host" = ouya; then
 			_sdlnet=no
 		fi
+		;;
+	amigaos3)
+		append_var DEFINES "-DAMIGAOS3"
+		define_in_config_if_yes yes "USE_M68K_COSTUME_ASM"
+		define_in_config_if_yes yes "USE_M68K_GFX_ASM"
+		append_var DEFINES "-DDISABLE_NES_APU"
+		_sdl=no
+		# Ogg Vorbis through Tremor (integer decoder) only
+		_vorbis=no
+		_mad=no
+		_jpeg=no
+		_png=no
+		_gif=no
+		_theoradec=no
+		_readline=no
+		_freetype2=no
+		_libmikmod=no
+		_libopenmpt=no
+		_libmpcdec=no
+		_build_scalers=no
 		;;
 	atari)
 		append_var DEFINES "-DATARI"
@@ -7410,7 +7489,7 @@ if test "$_dialogs" = "no"; then
 	echo "no"
 else
 	case $_host_os in
-	amigaos* | morphos*)
+	amigaos | morphos*)
 		echo "asl"
 		_dialogs=yes
 		;;
@@ -7846,7 +7925,7 @@ case $_host_os in
 		# Remove ctru from LDFLAGS: it was added for configure checks
 		LDFLAGS=$(echo "$LDFLAGS" | sed -e 's/ -lctru//')
 		;;
-	amigaos*)
+	amigaos)
 		# In release mode use LTO to improve performance
 		if test "$_release_build" = yes; then
 			append_var CXXFLAGS "-flto"

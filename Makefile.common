@@ -190,6 +190,9 @@ ifdef CXX_UPDATE_DEP_FLAG
 %.o: %.S
 	$(QUIET)$(MKDIR) $(*D)/$(DEPDIR)
 	$(QUIET_AS)$(CXX) $(CXX_UPDATE_DEP_FLAG) $(ASFLAGS) -c $(<) -o $@
+ifeq ($(BACKEND),amigaos3)
+	$(QUIET)$(AMIGAOS3_LOCALIZE_ASM) $@
+endif
 
 base/version.o: base/version.cpp
 	$(QUIET)$(MKDIR) $(*D)/$(DEPDIR)
@@ -207,6 +210,9 @@ else
 %.o: %.S
 	$(QUIET)$(MKDIR) $(*D)
 	$(QUIET_AS)$(CXX) $(ASFLAGS) -c $(<) -o $@
+ifeq ($(BACKEND),amigaos3)
+	$(QUIET)$(AMIGAOS3_LOCALIZE_ASM) $@
+endif
 
 base/version.o: base/version.cpp
 	$(QUIET)$(MKDIR) $(*D)
@@ -272,6 +278,10 @@ VER_EXTRA = $(shell echo $(VERSION) | cut -d. -f 3 | cut -c2-)
 ifdef AMIGAOS
 # AmigaOS needs the date in a specific format for the version cookie.
 AMIGA_DATE = $(shell gdate '+%d.%m.%Y')
+VERFLAGS += -DAMIGA_DATE=\"$(AMIGA_DATE)\"
+endif
+ifeq ($(BACKEND),amigaos3)
+AMIGA_DATE = $(shell date +"%-d.%-m.%Y")
 VERFLAGS += -DAMIGA_DATE=\"$(AMIGA_DATE)\"
 endif
 ifdef MORPHOS

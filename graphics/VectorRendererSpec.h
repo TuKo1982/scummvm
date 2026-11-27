@@ -287,8 +287,30 @@ protected:
 	 * @param alpha Alpha intensity of the pixel (0-255)
 	 */
 	inline void blendFill(PixelType *first, PixelType *last, PixelType color, uint8 alpha) {
+		if (sizeof(PixelType) == 2 && alpha != 0xff && _alphaMask == 0 &&
+			_redMask == 0xf800 && _greenMask == 0x07e0 && _blueMask == 0x001f) {
+			blendFill565((uint16 *)first, (uint16 *)last, color, alpha);
+			return;
+		}
 		while (first < last)
 			blendPixelPtr(first++, color, alpha);
+	}
+
+	/**
+	 * R5G6B5 without alpha (the dialog shadows on slow CPUs): the three
+	 * components spread in one 32-bit word (0x07E0F81F), one multiply per
+	 * pixel, alpha in 32 steps.
+	 */
+	static void blendFill565(uint16 *first, uint16 *last, uint16 color, uint8 alpha) {
+		const uint32 a = ((uint32)alpha + 4) >> 3;
+		const uint32 ia = 32 - a;
+		const uint32 c = (((uint32)color | ((uint32)color << 16)) & 0x07e0f81f) * a;
+		while (first < last) {
+			uint32 x = *first;
+			x = (x | (x << 16)) & 0x07e0f81f;
+			x = ((x * ia + c) >> 5) & 0x07e0f81f;
+			*first++ = (uint16)(x | (x >> 16));
+		}
 	}
 
 	inline void blendFillClip(PixelType *first, PixelType *last, PixelType color, uint8 alpha, int realX, int realY) {

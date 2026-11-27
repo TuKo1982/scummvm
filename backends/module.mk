@@ -428,6 +428,21 @@ MODULE_OBJS += \
 	plugins/3ds/3ds-provider.o
 endif
 
+ifeq ($(BACKEND),amigaos3)
+MODULE_OBJS += \
+	events/amigaos3/amigaos3-events.o \
+	fs/amigaos/amigaos3-fs.o \
+	fs/amigaos/amigaos3-stream.o \
+	fs/amigaos/amigaos-fs-factory.o \
+	graphics/amigaos3/amigaos3-display-rtg.o \
+	graphics/amigaos3/amigaos3-display-saga.o \
+	graphics/amigaos3/amigaos3-display-pip.o \
+	graphics/amigaos3/amigaos3-display-window.o \
+	graphics/amigaos3/amigaos3-graphics.o \
+	graphics/amigaos3/amigaos3-intuition.o \
+	mixer/amigaos3/amigaos3-mixer.o
+endif
+
 ifeq ($(BACKEND),atari)
 MODULE_OBJS += \
 	audiocd/atari/atari-audiocd.o \
