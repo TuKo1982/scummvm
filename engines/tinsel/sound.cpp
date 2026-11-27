@@ -527,8 +527,11 @@ void SoundManager::openSampleFiles() {
 
 		f.close();
 
-		// Detect format of soundfile by looking at 1st sample-index
-		switch (TO_BE_32(_sampleIndex[0])) {
+		// Detect format of soundfile by looking at 1st sample-index: the tag
+		// bytes ("OGG " etc.) were read as a little-endian value (big-endian
+		// for Saturn), so swap them on every host, not only little-endian ones
+		const uint32 formatTag = TinselV1Saturn ? _sampleIndex[0] : SWAP_BYTES_32(_sampleIndex[0]);
+		switch (formatTag) {
 		case MKTAG('M','P','3',' '):
 			debugC(DEBUG_DETAILED, kTinselDebugSound, "Detected MP3 sound-data");
 			_soundMode = kMP3Mode;
